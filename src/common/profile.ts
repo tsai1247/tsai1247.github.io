@@ -1,11 +1,10 @@
 import type { TreeNode } from '@/common/graph'
-import type { SkyLayout, SkyOptions } from '@/common/sky'
-import { collapsibleIds, pending } from '@/common/graph'
+import { pending } from '@/common/graph'
 import { buildSky } from '@/common/sky'
 
 /**
  * Content for the home page star chart. Every node can have `children`, to any depth.
- * Fields: label, sub (second line), icon (mdi-*), link ('/path' in-site, else new tab).
+ * Fields: label, sub (second line), detail (hover), icon (mdi-*), link ('/path' in-site, else new tab).
  * Layout is automatic: each top-level branch becomes a real constellation, picked by size.
  * `pending()` marks content not written yet; it renders as "觀測研究中".
  */
@@ -49,9 +48,4 @@ export const profileTree: TreeNode = {
   ],
 }
 
-export function profileGraph (layout: SkyLayout, options: SkyOptions) {
-  return buildSky(profileTree, layout, options)
-}
-
-// Topics start expanded; everything deeper starts collapsed.
-export const defaultCollapsed = () => new Set(collapsibleIds(profileTree, 2))
+export const profileGraph = () => buildSky(profileTree)
