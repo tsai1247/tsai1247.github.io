@@ -18,7 +18,7 @@
   const skyInfo = computed(() => props.mode !== 'profile')
   watch(personal, value => {
     if (!value) {
-      focused.value = undefined
+      leaveFocus()
       hovered.value = undefined
     }
   })
@@ -669,7 +669,8 @@
       const v = toVec(topic.ra, topic.dec)
       const p = project(v)
       const onScreen = p && p[0] >= 0 && p[0] <= width && p[1] >= 0 && p[1] <= height
-      if (!personal.value || onScreen) {
+      // Hidden while a constellation is focused: the view is locked on it.
+      if (!personal.value || onScreen || focused.value !== undefined) {
         el.style.visibility = 'hidden'
         continue
       }
@@ -764,6 +765,10 @@
   }
 
   function setZoom (value: number) {
+    // A focused constellation holds its zoom until it is left.
+    if (focused.value !== undefined) {
+      return
+    }
     zoom = Math.min(ZOOM_RANGE[1], Math.max(ZOOM_RANGE[0], value))
   }
 
@@ -841,7 +846,7 @@
       approach(hit)
     } else {
       // A tap on the open sky leaves the focused constellation.
-      focused.value = undefined
+      leaveFocus()
     }
   }
 
@@ -900,7 +905,24 @@
 
   function goHome () {
     focused.value = undefined
+    zoomBeforeFocus = undefined
     flyTo({ ...homeView(), zoom: startZoom() })
+  }
+
+  // Zoom to return to when the focus is left (kept across a switch between constellations).
+  let zoomBeforeFocus: number | undefined
+
+  /** Leave the focused constellation, back to the zoom from before it. */
+  function leaveFocus () {
+    if (focused.value === undefined) {
+      return
+    }
+    focused.value = undefined
+    if (zoomBeforeFocus !== undefined) {
+      const back = { ...(recenter?.to ?? { az: viewAz, alt: viewAlt, roll: viewRoll }), zoom: zoomBeforeFocus }
+      flyTo(back)
+    }
+    zoomBeforeFocus = undefined
   }
 
   /** Turn to a constellation and zoom until it fills about two thirds of the shorter side. */
@@ -908,6 +930,9 @@
     const figure = figures.value.find(f => f.id === group)
     if (!figure) {
       return
+    }
+    if (focused.value === undefined) {
+      zoomBeforeFocus = recenter?.to.zoom ?? zoom
     }
     focused.value = group
     const c = figure.centre
