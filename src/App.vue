@@ -1,8 +1,5 @@
 <template>
-  <v-app
-    class="app-root"
-    :style="{ backgroundImage: `url(${themeUrl})` }"
-  >
+  <v-app class="app-root">
     <v-btn
       :aria-label="islight ? 'Switch to dark theme' : 'Switch to light theme'"
       class="ma-2 theme-toggle"
@@ -21,9 +18,7 @@
 
 <script lang="ts" setup>
   import { useTheme } from 'vuetify'
-  import images from '@/common/images'
 
-  const assetsImages = images.assetsImages
   const theme = useTheme()
 
   const islight = ref(localStorage.getItem('isThemelight') === 'true')
@@ -36,18 +31,12 @@
     islight.value = !islight.value
     localStorage.setItem('isThemelight', String(islight.value))
   }
-
-  const themeUrl = computed(() => islight.value ? assetsImages.light : assetsImages.dark)
 </script>
 
 <style>
 .app-root {
   width: 100%;
   min-height: 100vh;
-  background-position: center center;
-  background-repeat: no-repeat;
-  background-size: cover;
-  background-attachment: fixed;
 }
 
 .theme-toggle {

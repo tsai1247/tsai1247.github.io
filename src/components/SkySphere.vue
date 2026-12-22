@@ -14,7 +14,10 @@
   const ZOOM_RANGE = [0.35, 4] as const
   // Points further than this behind the view plane are not drawn (stereographic blows up).
   const CLIP_Z = -0.15
-  const AVATAR_SIZE = 96
+  // Narrow screens get a smaller avatar and start zoomed in, so small figures (Lyra) have room.
+  const NARROW = 600
+  const avatarSize = ref(96)
+  const startZoom = () => window.innerWidth < NARROW ? 1.4 : 1
   const LABEL_GAP = 8
   // Seconds: when each constellation starts to appear, and the spacing between them.
   const ENTER_START = 0.25
@@ -93,7 +96,7 @@
   // ---- View state ----
 
   let camera: Mat3 = lookAt(homeForward())
-  let zoom = 1
+  let zoom = startZoom()
   let width = 0
   let height = 0
   let baseScale = 1
@@ -111,6 +114,7 @@
       return
     }
     width = el.clientWidth
+    avatarSize.value = width < NARROW ? 64 : 96
     height = el.clientHeight
     baseScale = Math.max(width, height) / 2 / (2 * Math.tan(HALF_FOV_DEG * Math.PI / 360))
     const dpr = window.devicePixelRatio || 1
@@ -204,7 +208,7 @@
         for (const [i, star] of figure.stars.entries()) {
           const p = points[i]
           if (p) {
-            drawFigureStar(ctx, p[0], p[1], star, t, shown * (dim ? 0.3 : 1), dark ? star.color : ink, primary)
+            drawFigureStar(ctx, p[0], p[1], star, t, shown * (dim ? 0.3 : 1), dark ? star.color : ink, primary, dark)
           }
         }
       } else {
@@ -262,7 +266,7 @@
     ctx.fill()
   }
 
-  function drawFigureStar (ctx: CanvasRenderingContext2D, x: number, y: number, star: Star & { kind?: StarKind }, t: number, alpha: number, rgb: string, primary: string) {
+  function drawFigureStar (ctx: CanvasRenderingContext2D, x: number, y: number, star: Star & { kind?: StarKind }, t: number, alpha: number, rgb: string, primary: string, glow: boolean) {
     const r = radiusOf(star.mag)
     if (star.kind === 'pending') {
       // Not observed yet: a hollow, slowly pulsing ring.
@@ -275,7 +279,8 @@
       return
     }
     const labelled = star.kind !== undefined
-    drawStar(ctx, x, y, labelled ? Math.max(r, 3.5) : r, rgb, alpha * twinkle(star, t), true)
+    // Glow reads as a halo on the night sky but as a smudge on the light one.
+    drawStar(ctx, x, y, labelled ? Math.max(r, 3.5) : r, rgb, alpha * twinkle(star, t), glow)
     if (star.kind === 'topic') {
       ctx.strokeStyle = `rgba(${primary}, ${0.6 * alpha})`
       ctx.lineWidth = 2
@@ -316,7 +321,7 @@
 
     const a = project(avatarVec.value)
     if (a && a[2] > 0) {
-      const size = AVATAR_SIZE
+      const size = avatarSize.value
       const box = { x: a[0] - size / 2, y: a[1] - size / 2, w: size, h: size }
       taken.push(box)
       place(avatarEl.value, box)
@@ -512,7 +517,7 @@
   function goHome () {
     velocity = { x: 0, y: 0 }
     recenter = { from: [camera[6], camera[7], camera[8]], to: homeForward(), start: performance.now() }
-    zoom = 1
+    zoom = startZoom()
   }
 
   onMounted(() => {
@@ -573,6 +578,7 @@
       ref="avatarEl"
       :aria-label="scene.avatar.data.label"
       class="sky-pos sky-avatar"
+      :style="{ width: `${avatarSize}px`, height: `${avatarSize}px` }"
       @click="scene.avatar.data.link && navigate(router, scene.avatar.data.link)"
     >
       <v-img
@@ -580,10 +586,10 @@
         class="rounded-circle sky-enter"
         cover
         eager
-        :height="AVATAR_SIZE"
+        :height="avatarSize"
         :src="avatarSrc"
         :style="{ '--order': -1 }"
-        :width="AVATAR_SIZE"
+        :width="avatarSize"
       />
     </component>
 
@@ -667,10 +673,17 @@
 }
 
 .sky-avatar {
-  width: 96px;
-  height: 96px;
   border-radius: 50%;
   animation: halo 6s ease-in-out infinite;
+}
+
+.sky-light .sky-avatar {
+  animation-name: halo-light;
+}
+
+@keyframes halo-light {
+  0%, 100% { box-shadow: 0 0 18px 4px rgba(255, 255, 255, 0.6); }
+  50% { box-shadow: 0 0 34px 10px rgba(255, 255, 255, 0.95); }
 }
 
 @keyframes halo {
