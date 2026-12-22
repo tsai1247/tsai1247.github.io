@@ -1,14 +1,26 @@
 <script setup lang="ts">
-  import type { SkyLabel, SkyScene, StarKind } from '@/common/sky'
+  import type { SkyLabel, SkyMode, SkyScene, StarKind } from '@/common/sky'
   import type { Mat3, Vec3 } from '@/common/sphere'
   import { useTheme } from 'vuetify'
   import images from '@/common/images'
   import { navigate } from '@/common/navigate'
   import { simulatedNow, skyClock } from '@/common/clock'
   import { equatorialToHorizon, horizonView, multiply, normalize, slerp, starColor, toCamera, toVec } from '@/common/sphere'
-  import { starfield } from '@/common/starfield'
+  import { namedStars, starfield } from '@/common/starfield'
 
-  const props = defineProps<{ scene: SkyScene }>()
+  const props = withDefaults(defineProps<{
+    scene: SkyScene
+    /** profile: personal labels only; sky: every constellation and named star; both. */
+    mode?: SkyMode
+  }>(), { mode: 'profile' })
+  const personal = computed(() => props.mode !== 'sky')
+  const skyInfo = computed(() => props.mode !== 'profile')
+  watch(personal, value => {
+    if (!value) {
+      focused.value = undefined
+      hovered.value = undefined
+    }
+  })
 
   // Half the larger screen side spans this many degrees at zoom 1.
   const HALF_FOV_DEG = 60
@@ -34,6 +46,13 @@
   const labelEls: HTMLElement[] = []
   const captionEls: HTMLElement[] = []
   const hovered = ref<string>()
+  // A constellation picked by clicking its topic: the view turns to it and shows its details.
+  const focused = ref<string>()
+  // Highlighted constellation: under the pointer, else the focused one.
+  const highlight = computed(() => hovered.value ?? focused.value)
+  // Phones: only topic names until a constellation is focused or the view is zoomed in.
+  const compact = ref(false)
+  const DETAIL_ZOOM = 2
 
   const avatarSrc = computed(() => props.scene.avatar.data.background
     ? images.assetsImages[props.scene.avatar.data.background]
@@ -73,6 +92,13 @@
     return { ...figure, stars, centre }
   }))
   const avatarVec = computed(() => toVec(props.scene.avatar.ra, props.scene.avatar.dec))
+  const named = namedStars.map(([ra, dec, mag, zh, en]) => ({ v: toVec(ra, dec), mag, zh, en }))
+  // Named stars that hold a profile label (skipped in "both", where the label already sits there).
+  const namedOnLabels = computed(() => {
+    const taken = [avatarVec.value, ...props.scene.labels.map(label => toVec(label.ra, label.dec))]
+    return new Set(named.filter(star => taken.some(v =>
+      star.v[0] * v[0] + star.v[1] * v[1] + star.v[2] * v[2] > Math.cos(0.5 * Math.PI / 180))))
+  })
   const labelVecs = computed(() => props.scene.labels.map(l => toVec(l.ra, l.dec)))
   const arcs = computed(() => props.scene.links.map(link => {
     const to = toVec(link.to.ra, link.to.dec)
@@ -117,7 +143,8 @@
    * show some sky and low enough to keep the horizon in view.
    */
   function homeView () {
-    const targets = [avatarVec.value, avatarVec.value]
+    // Narrow screens hold less: lean harder on the avatar so it stays in view.
+    const targets = Array.from({ length: window.innerWidth < NARROW ? 4 : 2 }, () => avatarVec.value)
     for (const arc of arcs.value) {
       const v = arc.points[arc.points.length - 1]!
       const a = avatarVec.value
@@ -141,7 +168,8 @@
   let height = 0
   let baseScale = 1
   let velocity = { x: 0, y: 0 }
-  let recenter: { from: { az: number, alt: number }, to: { az: number, alt: number }, start: number } | undefined
+  interface ViewTarget { az: number, alt: number, zoom: number }
+  let recenter: { from: ViewTarget, to: ViewTarget, start: number } | undefined
   let startTime = 0
   let raf = 0
 
@@ -155,6 +183,7 @@
     }
     width = el.clientWidth
     avatarSize.value = width < NARROW ? 64 : 96
+    compact.value = width < NARROW
     height = el.clientHeight
     baseScale = Math.max(width, height) / 2 / (2 * Math.tan(HALF_FOV_DEG * Math.PI / 360))
     const dpr = window.devicePixelRatio || 1
@@ -223,18 +252,19 @@
     // and drawn over the ground, so they stay visible below the horizon.
     ctx.lineCap = 'round'
     const drawFigure = (figure: (typeof figures.value)[number]) => {
-      const mine = figure.order !== undefined
+      const mine = personal.value && figure.order !== undefined
       // Slightly softer below the horizon, to read as "under the ground".
       const below = mine && altitudeOf(figure.centre) < 0 ? 0.75 : 1
       const shown = (mine ? enter(figure.order!) : fieldAlpha) * below
       if (shown <= 0) {
         return
       }
-      const dim = hovered.value !== undefined && hovered.value !== figure.id
-      const lit = hovered.value === figure.id
+      const dim = highlight.value !== undefined && highlight.value !== figure.id
+      const lit = highlight.value === figure.id
       const points = figure.stars.map(s => project(s.v))
       const draw = mine && !reducedMotion ? clamp01((t - ENTER_START - 0.35 - figure.order! * ENTER_STEP) / 1.1) : 1
-      ctx.strokeStyle = `rgba(${ink}, ${(mine ? (lit ? 0.95 : (dim ? 0.15 : 0.55)) : (dim ? 0.05 : 0.13)) * shown})`
+      const plain = skyInfo.value ? 0.34 : 0.13
+      ctx.strokeStyle = `rgba(${ink}, ${(mine ? (lit ? 0.95 : (dim ? 0.15 : 0.55)) : (dim ? plain * 0.4 : plain)) * shown})`
       ctx.lineWidth = mine ? (lit ? 1.8 : 1.2) : 0.8
       ctx.beginPath()
       for (const [a, b] of figure.lines) {
@@ -256,29 +286,40 @@
         }
       } else {
         const c = project(figure.centre)
-        if (c && c[2] > 0.3) {
+        const roomy = !compact.value || zoom >= DETAIL_ZOOM
+        ctx.textAlign = 'center'
+        if (skyInfo.value && c && c[2] > 0.1) {
+          // Constellation view: every name, with the Latin name when there is room.
+          ctx.fillStyle = `rgba(${ink}, ${(dim ? 0.25 : 0.62) * fieldAlpha})`
+          ctx.font = '13px Roboto, sans-serif'
+          ctx.fillText(roomy ? figure.name : figure.name.split(' ')[0]!, c[0], c[1])
+        } else if (c && c[2] > 0.3 && roomy) {
+          // Background names only when there is room for them.
           ctx.fillStyle = `rgba(${ink}, ${(dim ? 0.08 : 0.28) * fieldAlpha})`
           ctx.font = '12px Roboto, sans-serif'
-          ctx.textAlign = 'center'
           ctx.fillText(figure.name.split(' ')[0]!, c[0], c[1])
         }
       }
     }
+    const isMine = (figure: (typeof figures.value)[number]) => personal.value && figure.order !== undefined
     for (const figure of figures.value) {
-      if (figure.order === undefined) {
+      if (!isMine(figure)) {
         drawFigure(figure)
       }
     }
+    if (skyInfo.value) {
+      drawStarNames(ctx, ink, fieldAlpha)
+    }
     drawGround(ctx, dark, ink)
     for (const figure of figures.value) {
-      if (figure.order !== undefined) {
+      if (isMine(figure)) {
         drawFigure(figure)
       }
     }
 
     // Avatar to topics: dotted great-circle arcs, over the ground too.
-    for (const arc of arcs.value) {
-      const lit = hovered.value === arc.group
+    for (const arc of personal.value ? arcs.value : []) {
+      const lit = highlight.value === arc.group
       const shown = enter(arc.order)
       ctx.setLineDash([2, 7])
       ctx.lineDashOffset = lit && !reducedMotion ? -t * 18 : 0
@@ -398,6 +439,33 @@
     ctx.textBaseline = 'alphabetic'
   }
 
+  /** Names of the brightest stars, beside each star. */
+  function drawStarNames (ctx: CanvasRenderingContext2D, ink: string, alpha: number) {
+    const roomy = !compact.value || zoom >= DETAIL_ZOOM
+    ctx.textAlign = 'left'
+    ctx.textBaseline = 'middle'
+    for (const star of named) {
+      if (personal.value && namedOnLabels.value.has(star)) {
+        continue
+      }
+      const p = project(star.v)
+      if (!p || p[2] < 0.1) {
+        continue
+      }
+      const x = p[0] + radiusOf(star.mag) + 6
+      ctx.font = '12px Roboto, sans-serif'
+      ctx.fillStyle = `rgba(${ink}, ${0.85 * alpha})`
+      ctx.fillText(star.zh, x, p[1])
+      if (roomy) {
+        const w = ctx.measureText(star.zh).width
+        ctx.font = '11px Roboto, sans-serif'
+        ctx.fillStyle = `rgba(${ink}, ${0.5 * alpha})`
+        ctx.fillText(star.en, x + w + 5, p[1])
+      }
+    }
+    ctx.textBaseline = 'alphabetic'
+  }
+
   function drawStar (ctx: CanvasRenderingContext2D, x: number, y: number, r: number, rgb: string, alpha: number, glow: boolean) {
     if (glow) {
       const g = ctx.createRadialGradient(x, y, 0, x, y, r * 4)
@@ -465,8 +533,17 @@
   }
 
   function layoutDom () {
+    if (!personal.value) {
+      for (const el of [avatarEl.value, ...labelEls, ...captionEls]) {
+        place(el, undefined)
+      }
+      return
+    }
     const taken: Box[] = []
     const onScreen = (b: Box) => b.x + b.w > 0 && b.y + b.h > 0 && b.x < width && b.y < height
+    // Details are not cut off at the screen edge: they move to another side or wait.
+    const inside = (b: Box) => b.x >= 4 && b.y >= 4 && b.x + b.w <= width - 4 && b.y + b.h <= height - 4
+    const detailed = (group: string) => !compact.value || zoom >= DETAIL_ZOOM || focused.value === group
 
     const a = project(avatarVec.value)
     if (a && a[2] > 0) {
@@ -484,8 +561,9 @@
       if (!el) {
         continue
       }
+      const topic = label.kind === 'topic'
       const p = project(labelVecs.value[index]!)
-      if (!p || p[2] < 0.05) {
+      if (!p || p[2] < 0.05 || (!topic && !detailed(label.group))) {
         place(el, undefined)
         continue
       }
@@ -501,8 +579,8 @@
         { x: x - g / 2 - w, y: y + g / 2, w, h },
       ]
       // Topics always show; others give way when there is no free spot.
-      const box = candidates.find(c => !taken.some(t => hits(c, t)))
-        ?? (label.kind === 'topic' ? candidates[0] : undefined)
+      const box = candidates.find(c => inside(c) && !taken.some(t => hits(c, t)))
+        ?? (topic ? candidates.find(c => !taken.some(t => hits(c, t))) ?? candidates[0] : undefined)
       if (box && onScreen(box)) {
         taken.push(box)
         place(el, box, altitudeOf(labelVecs.value[index]!) < 0)
@@ -516,6 +594,10 @@
       if (!el) {
         continue
       }
+      if (!detailed(figure.id)) {
+        place(el, undefined)
+        continue
+      }
       const full = figures.value.find(f => f.id === figure.id)!
       const points = full.stars.map(s => project(s.v)).filter(p => p && p[2] > 0) as [number, number, number][]
       if (points.length < full.stars.length / 2) {
@@ -526,7 +608,7 @@
       const cx = points.reduce((s, p) => s + p[0], 0) / points.length
       const bottom = Math.max(...points.map(p => p[1]))
       const box = { x: cx - w / 2, y: bottom + 24, w, h }
-      if (taken.some(t => hits(box, t)) || !onScreen(box)) {
+      if (taken.some(t => hits(box, t)) || !inside(box)) {
         place(el, undefined)
       } else {
         taken.push(box)
@@ -549,6 +631,7 @@
       const dAz = Math.atan2(Math.sin(recenter.to.az - recenter.from.az), Math.cos(recenter.to.az - recenter.from.az))
       viewAz = recenter.from.az + dAz * ease
       viewAlt = recenter.from.alt + (recenter.to.alt - recenter.from.alt) * ease
+      zoom = recenter.from.zoom + (recenter.to.zoom - recenter.from.zoom) * ease
       if (k >= 1) {
         recenter = undefined
       }
@@ -637,6 +720,9 @@
       // The click that ends a drag must not follow a link.
       suppressClick = true
       setTimeout(() => (suppressClick = false))
+    } else if (!(e.target as HTMLElement | null)?.closest('.sky-pos, .sky-home')) {
+      // A tap on the open sky leaves the focused constellation.
+      focused.value = undefined
     }
     if (reducedMotion) {
       velocity = { x: 0, y: 0 }
@@ -676,10 +762,41 @@
     }
   }
 
-  function goHome () {
+  function flyTo (to: ViewTarget) {
     velocity = { x: 0, y: 0 }
-    recenter = { from: { az: viewAz, alt: viewAlt }, to: homeView(), start: performance.now() }
-    zoom = startZoom()
+    recenter = { from: { az: viewAz, alt: viewAlt, zoom }, to, start: performance.now() }
+  }
+
+  function goHome () {
+    focused.value = undefined
+    flyTo({ ...homeView(), zoom: startZoom() })
+  }
+
+  /** Turn to a constellation and zoom until it fills about two thirds of the shorter side. */
+  function focusGroup (group: string) {
+    const figure = figures.value.find(f => f.id === group)
+    if (!figure) {
+      return
+    }
+    focused.value = group
+    const c = figure.centre
+    let spread = 0
+    for (const s of figure.stars) {
+      spread = Math.max(spread, Math.acos(Math.min(1, s.v[0] * c[0] + s.v[1] * c[1] + s.v[2] * c[2])))
+    }
+    // Radius on screen = 2 * scale * zoom * tan(angle / 2); leave room for the labels.
+    const target = (compact.value ? 0.42 : 0.3) * Math.min(width, height) / (2 * baseScale * Math.tan(Math.max(spread, 2 * RAD) / 2))
+    flyTo({
+      az: azimuthOf(c),
+      alt: altitudeOf(c),
+      zoom: Math.min(ZOOM_RANGE[1], Math.max(compact.value ? 2.4 : 1, target)),
+    })
+  }
+
+  function onLabelActivate (label: SkyLabel) {
+    if (label.kind === 'topic') {
+      focusGroup(label.group)
+    }
   }
 
   onMounted(() => {
@@ -708,7 +825,7 @@
     root.value?.removeEventListener('wheel', onWheel)
   })
 
-  const dimmed = (group: string) => hovered.value !== undefined && hovered.value !== group
+  const dimmed = (group: string) => highlight.value !== undefined && highlight.value !== group
 </script>
 
 <template>
@@ -775,7 +892,10 @@
         :class="{ 'sky-dim': dimmed(label.group) }"
         :style="{ '--order': label.order }"
       >
-        <StarLabel :label="label as SkyLabel" />
+        <StarLabel
+          :label="label as SkyLabel"
+          @activate="onLabelActivate(label as SkyLabel)"
+        />
       </div>
     </div>
 

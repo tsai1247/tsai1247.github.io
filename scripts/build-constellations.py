@@ -5,7 +5,7 @@ src/common/starfield.ts (naked-eye background stars).
 
 Usage:
   python3 scripts/build-constellations.py                    # download data (needs curl)
-  python3 scripts/build-constellations.py LINES NAMES STARS  # use local copies
+  python3 scripts/build-constellations.py LINES NAMES STARS STARNAMES  # use local copies
 
 Edit PICK to change which constellations profile branches may use (order =
 preference when sky.ts picks one for a branch).
@@ -24,6 +24,24 @@ PICK = ('Ori UMa Cas Cyg Sco Leo Lyr Cru Gem Tau Her Peg CrB Del Aql Boo Sgr '
         'Tri Ari Cnc Vir Cap Aqr Lib Cep Dra Aur Per CMa Crv Sge Lep And Psc').split()
 # Background stars down to this magnitude (about what the eye sees under a dark sky).
 STARFIELD_MAG = 5.2
+# Named stars down to this magnitude are labelled in the constellation view.
+NAMED_MAG = 2.0
+# Traditional Chinese names as commonly used in Taiwan (the data set has simplified
+# traditional-asterism names only). Stars missing here are not labelled.
+STAR_NAMES_ZH = {
+    'Sirius': '天狼星', 'Canopus': '老人星', 'Arcturus': '大角星', 'Rigil Kentaurus': '南門二',
+    'Vega': '織女星', 'Capella': '五車二', 'Rigel': '參宿七', 'Procyon': '南河三',
+    'Betelgeuse': '參宿四', 'Achernar': '水委一', 'Hadar': '馬腹一', 'Altair': '牛郎星',
+    'Acrux': '十字架二', 'Aldebaran': '畢宿五', 'Spica': '角宿一', 'Antares': '心宿二',
+    'Pollux': '北河三', 'Fomalhaut': '北落師門', 'Mimosa': '十字架三', 'Deneb': '天津四',
+    'Regulus': '軒轅十四', 'Adhara': '弧矢七', 'Castor': '北河二', 'Gacrux': '十字架一',
+    'Shaula': '尾宿八', 'Bellatrix': '參宿五', 'Elnath': '五車五', 'Miaplacidus': '南船五',
+    'Alnilam': '參宿二', 'Alnair': '鶴一', 'Alnitak': '參宿一', 'Regor': '天社一',
+    'Alioth': '玉衡', 'Mirfak': '天船三', 'Kaus Australis': '箕宿三', 'Dubhe': '天樞',
+    'Wezen': '弧矢一', 'Alkaid': '搖光', 'Sargas': '尾宿五', 'Avior': '海石一',
+    'Menkalinan': '五車三', 'Atria': '三角形三', 'Alhena': '井宿三', 'Alsephina': '天社三',
+    'Peacock': '孔雀十一', 'Polaris': '北極星', 'Mirzam': '軍市一', 'Alphard': '星宿一',
+}
 # A figure vertex takes the magnitude of the catalog star within this many degrees.
 MATCH_DEG = 0.25
 
@@ -111,7 +129,9 @@ def figure(segs, catalog):
 def main():
     lines = {f['id']: f['geometry']['coordinates'] for f in load(1, 'constellations.lines.json')['features']}
     names = {f['id']: f['properties'] for f in load(2, 'constellations.json')['features']}
-    catalog = Catalog(load(3, 'stars.6.json')['features'])
+    star_features = load(3, 'stars.6.json')['features']
+    catalog = Catalog(star_features)
+    star_names = load(4, 'starnames.json')
 
     rows = []
     order = PICK + sorted(cid for cid in lines if cid not in PICK)
@@ -148,7 +168,21 @@ def main():
         for s in field:
             f.write(f'  {round(s[0], 3)}, {round(s[1], 3)}, {round(s[2], 2)}, {round(s[3], 2)},\n')
         f.write(']\n')
-    print(f'{len(order)} constellations, {len(field)} background stars')
+
+        named = []
+        for feature in star_features:
+            info = star_names.get(str(feature['id']), {})
+            zh = STAR_NAMES_ZH.get(info.get('name', ''))
+            if zh and feature['properties']['mag'] <= NAMED_MAG:
+                ra, dec = feature['geometry']['coordinates']
+                named.append((feature['properties']['mag'], round(ra % 360, 3), round(dec, 3), zh, info['name']))
+        named.sort()
+        f.write(f'\n/** Named stars to magnitude {NAMED_MAG}: [ra, dec, magnitude, Chinese name, English name]. */\n'
+                'export const namedStars: [number, number, number, string, string][] = [\n')
+        for mag, ra, dec, zh, en in named:
+            f.write(f"  [{ra}, {dec}, {mag}, '{zh}', '{en}'],\n")
+        f.write(']\n')
+    print(f'{len(order)} constellations, {len(field)} background stars, {len(named)} named stars')
 
 
 if __name__ == '__main__':

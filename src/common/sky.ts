@@ -16,6 +16,9 @@ import { constellations, PICKABLE } from '@/common/constellations'
 
 export type StarKind = 'topic' | 'leaf' | 'pending'
 
+/** What the star chart labels: the profile, every constellation and named star, or both. */
+export type SkyMode = 'profile' | 'sky' | 'both'
+
 /** Polaris: right ascension and declination in degrees. */
 export const POLARIS = { ra: 37.955, dec: 89.264 }
 

@@ -4,6 +4,8 @@
   import { navigate } from '@/common/navigate'
 
   const props = defineProps<{ label: SkyLabel }>()
+  // Labels without a link (topics) report activation; the sky view focuses them.
+  const emit = defineEmits<{ activate: [] }>()
 
   const router = useRouter()
   const data = computed(() => props.label.data)
@@ -11,9 +13,19 @@
   // A placeholder with no name of its own shows only the status.
   const bareStatus = computed(() => data.value.pending && data.value.label === PENDING_TEXT)
 
+  const clickable = computed(() => Boolean(data.value.link) || topic.value)
+  // Closed on activation: a focused topic flies away from where its tooltip opened.
+  const tipOpen = ref(false)
+  // Touch screens have no hover: a tap on a plain detail opens its tooltip instead.
+  const touch = window.matchMedia('(hover: none)').matches
+  const tipOnTap = computed(() => touch && !topic.value && !data.value.link)
+
   function activate () {
+    tipOpen.value = false
     if (data.value.link) {
       navigate(router, data.value.link)
+    } else {
+      emit('activate')
     }
   }
 </script>
@@ -21,15 +33,18 @@
 <template>
   <div
     class="star-label"
-    :class="{ 'star-action': data.link, 'star-topic-label': topic, 'star-pending': data.pending }"
-    :role="data.link ? 'link' : undefined"
-    :tabindex="data.link || data.tooltip ? 0 : undefined"
+    :class="{ 'star-action': clickable, 'star-topic-label': topic, 'star-pending': data.pending }"
+    :role="data.link ? 'link' : (topic ? 'button' : undefined)"
+    :tabindex="clickable || data.tooltip ? 0 : undefined"
     @click="activate"
     @keydown.enter="activate"
   >
     <v-tooltip
-      v-if="data.tooltip"
+      v-if="data.tooltip && (!touch || tipOnTap)"
+      v-model="tipOpen"
       activator="parent"
+      :open-on-click="tipOnTap"
+      :open-on-hover="!touch"
       location="top"
       open-delay="150"
       :text="data.tooltip"
@@ -97,8 +112,27 @@
 }
 
 .star-sub {
+  max-width: 260px;
   font-size: 13px;
   font-weight: 400;
+  white-space: normal;
+}
+
+@media (max-width: 600px) {
+  .star-label {
+    padding: 3px 8px;
+    font-size: 14px;
+  }
+
+  .star-topic-label {
+    padding: 5px 10px;
+    font-size: 17px;
+  }
+
+  .star-sub {
+    max-width: 190px;
+    font-size: 12px;
+  }
 }
 
 /* Placeholder: dashed, faint, italic. */
