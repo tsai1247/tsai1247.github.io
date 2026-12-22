@@ -8,7 +8,10 @@
 
   const router = useRouter()
   const tab = ref(0)
-  watch(() => props.pages, () => (tab.value = 0))
+  // A new target starts on its first tab. The window is rebuilt too: going from two tabs to
+  // one would otherwise leave it showing no page at all.
+  const pagesKey = computed(() => props.pages.map(page => `${page.tab}:${page.title}`).join('|'))
+  watch(pagesKey, () => (tab.value = 0))
 
   const TAB_ICONS: Record<DialogPage['tab'], string> = {
     個人: 'mdi-account-outline',
@@ -65,7 +68,10 @@
         />
       </div>
 
-      <v-window v-model="tab">
+      <v-window
+        :key="pagesKey"
+        v-model="tab"
+      >
         <v-window-item
           v-for="(page, i) in pages"
           :key="page.tab"

@@ -6,7 +6,7 @@
   import images from '@/common/images'
   import { simulatedNow, skyClock } from '@/common/clock'
   import { equatorialToHorizon, horizonView, multiply, normalize, rollView, slerp, starColor, toCamera, toVec } from '@/common/sphere'
-  import { dialogPages } from '@/common/skyinfo'
+  import { dialogPages, parseStarName } from '@/common/skyinfo'
   import { namedStars, starfield, starfieldNames } from '@/common/starfield'
 
   const props = withDefaults(defineProps<{
@@ -59,6 +59,8 @@
   // on every screen, so they need the same spacing between stars.
   const DETAIL_DENSITY = 950
   const zoomedIn = () => zoom >= DETAIL_ZOOM && pixelScale() >= DETAIL_DENSITY
+  // Smallest zoom that counts as zoomed in on this screen (a hair over, against rounding).
+  const detailZoom = () => Math.max(DETAIL_ZOOM, DETAIL_DENSITY / baseScale) * 1.01
 
   const avatarSrc = computed(() => props.scene.avatar.data.background
     ? images.assetsImages[props.scene.avatar.data.background]
@@ -781,7 +783,7 @@
     const rect = root.value!.getBoundingClientRect()
     const hit = hitTest(e.clientX - rect.left, e.clientY - rect.top)
     if (hit) {
-      openDialog(hit)
+      approach(hit)
     } else {
       // A tap on the open sky leaves the focused constellation.
       focused.value = undefined
@@ -896,10 +898,33 @@
   }
 
   function onLabelActivate (label: SkyLabel) {
-    if (label.kind === 'topic') {
-      focusGroup(label.group)
+    approach({ kind: 'label', label })
+  }
+
+  /**
+   * Zoomed out, a tap first flies to what was tapped (its constellation, or the star itself);
+   * once there, the next tap opens its dialog.
+   */
+  function approach (target: DialogTarget) {
+    let group: string | undefined
+    let at: Vec3 | undefined
+    if (target.kind === 'label') {
+      group = target.label.group
+    } else if (target.kind === 'constellation') {
+      group = target.id
+    } else if (target.kind === 'star') {
+      group = parseStarName(target.point.name).abbr || undefined
+      at = toVec(target.point.ra, target.point.dec)
     }
-    openDialog({ kind: 'label', label })
+    if (zoomedIn() || (group !== undefined && focused.value === group)) {
+      openDialog(target)
+    } else if (group !== undefined && figures.value.some(f => f.id === group)) {
+      focusGroup(group)
+    } else if (at) {
+      flyTo({ az: azimuthOf(at), alt: altitudeOf(at), zoom: Math.min(ZOOM_RANGE[1], detailZoom()), roll: viewRoll })
+    } else {
+      openDialog(target)
+    }
   }
 
   /** What sits under a tap on the canvas: the nearest star, else a constellation name. */
@@ -1047,8 +1072,8 @@
       :class="{ 'sky-dim': dimmed(figure.id), 'caption-lit': hovered === figure.id }"
       role="button"
       tabindex="0"
-      @click="openDialog({ kind: 'constellation', id: figure.id })"
-      @keydown.enter="openDialog({ kind: 'constellation', id: figure.id })"
+      @click="approach({ kind: 'constellation', id: figure.id })"
+      @keydown.enter="approach({ kind: 'constellation', id: figure.id })"
       @mouseenter="hovered = figure.id"
       @mouseleave="hovered = undefined"
     >
