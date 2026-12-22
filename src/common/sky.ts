@@ -28,6 +28,8 @@ export interface SkyPoint {
   mag: number
   /** B-V colour index (blue < 0 < 0.6 white-yellow < 1.5 red). */
   bv: number
+  /** "Chinese|English|designation|constellation", parts may be empty. */
+  name?: string
 }
 
 /** A labelled star: one profile node. */
@@ -43,7 +45,10 @@ export interface SkyLabel extends SkyPoint {
 
 export interface SkyFigure {
   id: string
+  /** "Chinese Latin", e.g. "天琴座 Lyra". */
   name: string
+  zh: string
+  latin: string
   points: (SkyPoint & { kind?: StarKind })[]
   lines: [number, number][]
   /** Set for constellations that hold a profile branch. */
@@ -206,7 +211,8 @@ function displayLink (link: string) {
   return link.replace(/^(https?:\/\/(www\.)?|mailto:)/, '').replace(/\/$/, '')
 }
 
-const toPoint = ([ra, dec, mag, bv]: Constellation['sky'][number]): SkyPoint => ({ ra, dec, mag, bv })
+const pointsOf = (c: Constellation): SkyPoint[] =>
+  c.sky.map(([ra, dec, mag, bv], i) => ({ ra, dec, mag, bv, name: c.names[i] }))
 
 export function buildSky (root: TreeNode): SkyScene {
   const { children: _, ...rootData } = root
@@ -220,7 +226,7 @@ export function buildSky (root: TreeNode): SkyScene {
     const c = pickConstellation(items.length, used)
     used.add(c.id)
     const { starOf, extras } = assignStars(items, c)
-    const figure: SkyFigure = { id: c.id, name: `${c.zh} ${c.en}`, points: c.sky.map(toPoint), lines: [...c.lines], order }
+    const figure: SkyFigure = { id: c.id, name: `${c.zh} ${c.en}`, zh: c.zh, latin: c.en, points: pointsOf(c), lines: [...c.lines], order }
 
     const indexOf = new Map(starOf)
     for (const [k, item] of extras.entries()) {
@@ -252,9 +258,9 @@ export function buildSky (root: TreeNode): SkyScene {
 
   for (const c of constellations) {
     if (!used.has(c.id)) {
-      figures.push({ id: c.id, name: `${c.zh} ${c.en}`, points: c.sky.map(toPoint), lines: c.lines })
+      figures.push({ id: c.id, name: `${c.zh} ${c.en}`, zh: c.zh, latin: c.en, points: pointsOf(c), lines: c.lines })
     }
   }
 
-  return { avatar: { ...POLARIS, mag: 2, bv: 0.6, data: rootData }, labels, figures, links }
+  return { avatar: { ...POLARIS, mag: 1.97, bv: 0.64, name: '北極星|Polaris|α|UMi', data: rootData }, labels, figures, links }
 }

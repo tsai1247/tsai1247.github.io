@@ -4,7 +4,7 @@ import { buildSky } from '@/common/sky'
 
 /**
  * Content for the home page star chart. Every node can have `children`, to any depth.
- * Fields: label, sub (second line), detail (hover), icon (mdi-*), link ('/path' in-site, else new tab).
+ * Fields: label, sub (second line), detail (shown in its dialog), icon (mdi-*), link ('/path' in-site, else new tab).
  * Layout is automatic: each top-level branch becomes a real constellation, picked by size.
  * `pending()` marks content not written yet; it renders as "觀測研究中".
  */

@@ -156,3 +156,39 @@ export function multiply (a: Mat3, b: Mat3): Mat3 {
   }
   return out
 }
+
+export type RiseSet =
+  | { kind: 'normal', rise: number, set: number, transit: number }
+  | { kind: 'circumpolar', transit: number }
+  | { kind: 'never' }
+
+/**
+ * Next rising, setting and upper transit (ms since epoch) after `time` for a fixed object,
+ * using the geometric horizon (no refraction): good to a few minutes.
+ */
+export function riseSet (ra: number, dec: number, lat: number, lon: number, time: number): RiseSet {
+  const SIDEREAL_DEG_PER_DAY = 360.985_647
+  const hourAngle = ((siderealDeg(time, lon) - ra) % 360 + 540) % 360 - 180
+  const until = (targetHourAngle: number) => {
+    const delta = ((targetHourAngle - hourAngle) % 360 + 360) % 360
+    return time + delta / SIDEREAL_DEG_PER_DAY * 86_400_000
+  }
+  const transit = until(0)
+  const cosH0 = -Math.tan(lat * RAD) * Math.tan(dec * RAD)
+  if (cosH0 < -1) {
+    return { kind: 'circumpolar', transit }
+  }
+  if (cosH0 > 1) {
+    return { kind: 'never' }
+  }
+  const h0 = Math.acos(cosH0) / RAD
+  return { kind: 'normal', rise: until(-h0), set: until(h0), transit }
+}
+
+/** Unit vector back to right ascension / declination in degrees. */
+export function toRaDec (v: Vec3): { ra: number, dec: number } {
+  return {
+    ra: (Math.atan2(v[1], v[0]) / RAD + 360) % 360,
+    dec: Math.asin(Math.max(-1, Math.min(1, v[2]))) / RAD,
+  }
+}

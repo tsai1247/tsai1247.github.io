@@ -15,6 +15,7 @@ declare module 'vue' {
     ObservatoryPanel: typeof import('./components/ObservatoryPanel.vue')['default']
     RouterLink: typeof import('vue-router')['RouterLink']
     RouterView: typeof import('vue-router')['RouterView']
+    SkyDialog: typeof import('./components/SkyDialog.vue')['default']
     SkyModeSwitch: typeof import('./components/SkyModeSwitch.vue')['default']
     SkySphere: typeof import('./components/SkySphere.vue')['default']
     StarLabel: typeof import('./components/StarLabel.vue')['default']

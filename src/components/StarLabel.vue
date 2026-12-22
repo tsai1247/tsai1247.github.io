@@ -1,54 +1,26 @@
 <script setup lang="ts">
   import type { SkyLabel } from '@/common/sky'
   import { PENDING_TEXT } from '@/common/graph'
-  import { navigate } from '@/common/navigate'
 
   const props = defineProps<{ label: SkyLabel }>()
-  // Labels without a link (topics) report activation; the sky view focuses them.
+  // Every label opens its introduction; the sky view decides what that shows.
   const emit = defineEmits<{ activate: [] }>()
 
-  const router = useRouter()
   const data = computed(() => props.label.data)
   const topic = computed(() => props.label.kind === 'topic')
   // A placeholder with no name of its own shows only the status.
   const bareStatus = computed(() => data.value.pending && data.value.label === PENDING_TEXT)
-
-  const clickable = computed(() => Boolean(data.value.link) || topic.value)
-  // Closed on activation: a focused topic flies away from where its tooltip opened.
-  const tipOpen = ref(false)
-  // Touch screens have no hover: a tap on a plain detail opens its tooltip instead.
-  const touch = window.matchMedia('(hover: none)').matches
-  const tipOnTap = computed(() => touch && !topic.value && !data.value.link)
-
-  function activate () {
-    tipOpen.value = false
-    if (data.value.link) {
-      navigate(router, data.value.link)
-    } else {
-      emit('activate')
-    }
-  }
 </script>
 
 <template>
   <div
     class="star-label"
-    :class="{ 'star-action': clickable, 'star-topic-label': topic, 'star-pending': data.pending }"
-    :role="data.link ? 'link' : (topic ? 'button' : undefined)"
-    :tabindex="clickable || data.tooltip ? 0 : undefined"
-    @click="activate"
-    @keydown.enter="activate"
+    :class="{ 'star-topic-label': topic, 'star-pending': data.pending }"
+    role="button"
+    tabindex="0"
+    @click="emit('activate')"
+    @keydown.enter="emit('activate')"
   >
-    <v-tooltip
-      v-if="data.tooltip && (!touch || tipOnTap)"
-      v-model="tipOpen"
-      activator="parent"
-      :open-on-click="tipOnTap"
-      :open-on-hover="!touch"
-      location="top"
-      open-delay="150"
-      :text="data.tooltip"
-    />
     <v-icon
       v-if="data.icon || bareStatus"
       :color="topic ? 'primary' : undefined"
@@ -152,12 +124,12 @@
   opacity: 0.8;
 }
 
-.star-action {
+.star-label {
   cursor: pointer;
 }
 
-.star-action:hover,
-.star-action:focus-visible {
+.star-label:hover,
+.star-label:focus-visible {
   outline: none;
   box-shadow: 0 0 0 2px rgba(190, 246, 59, 0.7), 0 0 16px rgba(190, 246, 59, 0.35);
 }

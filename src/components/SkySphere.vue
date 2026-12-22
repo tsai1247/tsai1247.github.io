@@ -1,12 +1,13 @@
 <script setup lang="ts">
-  import type { SkyLabel, SkyMode, SkyScene, StarKind } from '@/common/sky'
+  import type { SkyLabel, SkyMode, SkyPoint, SkyScene, StarKind } from '@/common/sky'
   import type { Mat3, Vec3 } from '@/common/sphere'
+  import type { DialogTarget } from '@/common/skyinfo'
   import { useTheme } from 'vuetify'
   import images from '@/common/images'
-  import { navigate } from '@/common/navigate'
   import { simulatedNow, skyClock } from '@/common/clock'
   import { equatorialToHorizon, horizonView, multiply, normalize, slerp, starColor, toCamera, toVec } from '@/common/sphere'
-  import { namedStars, starfield } from '@/common/starfield'
+  import { dialogPages } from '@/common/skyinfo'
+  import { namedStars, starfield, starfieldNames } from '@/common/starfield'
 
   const props = withDefaults(defineProps<{
     scene: SkyScene
@@ -37,7 +38,6 @@
   const ENTER_STEP = 0.22
 
   const theme = useTheme()
-  const router = useRouter()
   const reducedMotion = typeof window !== 'undefined' && window.matchMedia('(prefers-reduced-motion: reduce)').matches
 
   const root = ref<HTMLElement>()
@@ -82,8 +82,10 @@
   })
 
   const background: Star[] = []
+  const backgroundPoints: SkyPoint[] = []
   for (let i = 0; i < starfield.length; i += 4) {
     background.push(toStar(starfield[i]!, starfield[i + 1]!, starfield[i + 2]!, starfield[i + 3]!, i))
+    backgroundPoints.push({ ra: starfield[i]!, dec: starfield[i + 1]!, mag: starfield[i + 2]!, bv: starfield[i + 3]!, name: starfieldNames[i / 4] })
   }
 
   const figures = computed(() => props.scene.figures.map((figure, f) => {
@@ -99,6 +101,9 @@
     return new Set(named.filter(star => taken.some(v =>
       star.v[0] * v[0] + star.v[1] * v[1] + star.v[2] * v[2] > Math.cos(0.5 * Math.PI / 180))))
   })
+  /** Constellation names drawn on the canvas this frame, for taps. */
+  const nameBoxes: { id: string, x: number, y: number, w: number, h: number }[] = []
+
   const labelVecs = computed(() => props.scene.labels.map(l => toVec(l.ra, l.dec)))
   const arcs = computed(() => props.scene.links.map(link => {
     const to = toVec(link.to.ra, link.to.dec)
@@ -290,17 +295,28 @@
         ctx.textAlign = 'center'
         if (skyInfo.value && c && c[2] > 0.1) {
           // Constellation view: every name, with the Latin name when there is room.
+          const text = roomy ? figure.name : figure.zh
+          ctx.font = '13px Roboto, sans-serif'
+          const w = ctx.measureText(text).width
+          const box = { id: figure.id, x: c[0] - w / 2, y: c[1] - 14, w, h: 18 }
+          if (underOverlay(box)) {
+            return
+          }
           ctx.fillStyle = `rgba(${ink}, ${(dim ? 0.25 : 0.62) * fieldAlpha})`
           ctx.font = '13px Roboto, sans-serif'
-          ctx.fillText(roomy ? figure.name : figure.name.split(' ')[0]!, c[0], c[1])
+          ctx.fillText(text, c[0], c[1])
+          nameBoxes.push(box)
         } else if (c && c[2] > 0.3 && roomy) {
           // Background names only when there is room for them.
           ctx.fillStyle = `rgba(${ink}, ${(dim ? 0.08 : 0.28) * fieldAlpha})`
           ctx.font = '12px Roboto, sans-serif'
-          ctx.fillText(figure.name.split(' ')[0]!, c[0], c[1])
+          ctx.fillText(figure.zh, c[0], c[1])
+          const w = ctx.measureText(figure.zh).width
+          nameBoxes.push({ id: figure.id, x: c[0] - w / 2, y: c[1] - 13, w, h: 16 })
         }
       }
     }
+    nameBoxes.length = 0
     const isMine = (figure: (typeof figures.value)[number]) => personal.value && figure.order !== undefined
     for (const figure of figures.value) {
       if (!isMine(figure)) {
@@ -454,10 +470,13 @@
       }
       const x = p[0] + radiusOf(star.mag) + 6
       ctx.font = '12px Roboto, sans-serif'
+      const w = ctx.measureText(star.zh).width
+      if (underOverlay({ x, y: p[1] - 8, w, h: 16 })) {
+        continue
+      }
       ctx.fillStyle = `rgba(${ink}, ${0.85 * alpha})`
       ctx.fillText(star.zh, x, p[1])
       if (roomy) {
-        const w = ctx.measureText(star.zh).width
         ctx.font = '11px Roboto, sans-serif'
         ctx.fillStyle = `rgba(${ink}, ${0.5 * alpha})`
         ctx.fillText(star.en, x + w + 5, p[1])
@@ -509,6 +528,9 @@
   // ---- DOM overlay: avatar, labels and captions, placed without overlapping ----
 
   interface Box { x: number, y: number, w: number, h: number }
+  /** Profile overlays placed last frame; canvas names keep clear of them. */
+  const overlayBoxes: Box[] = []
+  const underOverlay = (box: Box) => personal.value && overlayBoxes.some(t => hits(box, t))
   const hits = (a: Box, b: Box) => a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h
 
   function place (el: HTMLElement | undefined, box: Box | undefined, below = false) {
@@ -539,7 +561,8 @@
       }
       return
     }
-    const taken: Box[] = []
+    const taken: Box[] = overlayBoxes
+    taken.length = 0
     const onScreen = (b: Box) => b.x + b.w > 0 && b.y + b.h > 0 && b.x < width && b.y < height
     // Details are not cut off at the screen edge: they move to another side or wait.
     const inside = (b: Box) => b.x >= 4 && b.y >= 4 && b.x + b.w <= width - 4 && b.y + b.h <= height - 4
@@ -720,9 +743,6 @@
       // The click that ends a drag must not follow a link.
       suppressClick = true
       setTimeout(() => (suppressClick = false))
-    } else if (!(e.target as HTMLElement | null)?.closest('.sky-pos, .sky-home')) {
-      // A tap on the open sky leaves the focused constellation.
-      focused.value = undefined
     }
     if (reducedMotion) {
       velocity = { x: 0, y: 0 }
@@ -734,6 +754,18 @@
     if (suppressClick) {
       e.stopPropagation()
       e.preventDefault()
+    }
+  }
+
+  // Opened on click, not pointerup: a touch's click would otherwise land in the new dialog.
+  function onCanvasClick (e: MouseEvent) {
+    const rect = root.value!.getBoundingClientRect()
+    const hit = hitTest(e.clientX - rect.left, e.clientY - rect.top)
+    if (hit) {
+      openDialog(hit)
+    } else {
+      // A tap on the open sky leaves the focused constellation.
+      focused.value = undefined
     }
   }
 
@@ -793,10 +825,68 @@
     })
   }
 
+  // ---- Introduction dialog ----
+
+  const dialogOpen = ref(false)
+  // Opened targets, newest last: links inside the dialog push, the back button pops.
+  const dialogStack = ref<DialogTarget[]>([])
+  const dialogTime = ref(0)
+  const pages = computed(() => {
+    const target = dialogStack.value[dialogStack.value.length - 1]
+    return target
+      ? dialogPages(target, { scene: props.scene, mode: props.mode, time: dialogTime.value, observer: skyClock.observer })
+      : []
+  })
+
+  function openDialog (target: DialogTarget, fresh = true) {
+    dialogTime.value = simulatedNow()
+    dialogStack.value = fresh ? [target] : [...dialogStack.value, target]
+    dialogOpen.value = true
+  }
+
+  function openLinked (target: DialogTarget) {
+    openDialog(target, false)
+  }
+
+  function dialogBack () {
+    dialogStack.value = dialogStack.value.slice(0, -1)
+  }
+
   function onLabelActivate (label: SkyLabel) {
     if (label.kind === 'topic') {
       focusGroup(label.group)
     }
+    openDialog({ kind: 'label', label })
+  }
+
+  /** What sits under a tap on the canvas: the nearest star, else a constellation name. */
+  function hitTest (x: number, y: number): DialogTarget | undefined {
+    const reach = window.matchMedia('(pointer: coarse)').matches ? 22 : 12
+    let best: { point: SkyPoint, d: number } | undefined
+    const consider = (v: Vec3, point: SkyPoint) => {
+      const p = project(v)
+      if (!p) {
+        return
+      }
+      // Brighter stars win a near tie.
+      const d = Math.hypot(p[0] - x, p[1] - y) - radiusOf(point.mag)
+      if (d < reach && (!best || d < best.d)) {
+        best = { point, d }
+      }
+    }
+    for (const [i, star] of background.entries()) {
+      consider(star.v, backgroundPoints[i]!)
+    }
+    for (const figure of figures.value) {
+      for (const [i, star] of figure.stars.entries()) {
+        consider(star.v, figure.points[i]!)
+      }
+    }
+    if (best) {
+      return { kind: 'star', point: best.point }
+    }
+    const box = nameBoxes.find(b => x >= b.x - 6 && x <= b.x + b.w + 6 && y >= b.y - 6 && y <= b.y + b.h + 6)
+    return box ? { kind: 'constellation', id: box.id } : undefined
   }
 
   onMounted(() => {
@@ -846,6 +936,7 @@
     <canvas
       ref="canvas"
       class="sky-canvas"
+      @click="onCanvasClick"
     />
 
     <div
@@ -859,13 +950,13 @@
       />
     </div>
 
-    <component
-      :is="scene.avatar.data.link ? 'button' : 'div'"
+    <button
       ref="avatarEl"
       :aria-label="scene.avatar.data.label"
       class="sky-pos sky-avatar"
       :style="{ width: `${avatarSize}px`, height: `${avatarSize}px` }"
-      @click="scene.avatar.data.link && navigate(router, scene.avatar.data.link)"
+      type="button"
+      @click="openDialog({ kind: 'avatar' })"
     >
       <v-img
         v-if="avatarSrc"
@@ -877,7 +968,7 @@
         :style="{ '--order': -1 }"
         :width="avatarSize"
       />
-    </component>
+    </button>
 
     <div
       v-for="(label, i) in scene.labels"
@@ -905,6 +996,12 @@
       :ref="el => { if (el) captionEls[i] = el as HTMLElement }"
       class="sky-pos sky-caption sky-fade"
       :class="{ 'sky-dim': dimmed(figure.id), 'caption-lit': hovered === figure.id }"
+      role="button"
+      tabindex="0"
+      @click="openDialog({ kind: 'constellation', id: figure.id })"
+      @keydown.enter="openDialog({ kind: 'constellation', id: figure.id })"
+      @mouseenter="hovered = figure.id"
+      @mouseleave="hovered = undefined"
     >
       <div
         class="sky-enter"
@@ -926,6 +1023,14 @@
       variant="tonal"
       @click="goHome"
       @pointerdown.stop
+    />
+
+    <SkyDialog
+      v-model="dialogOpen"
+      :can-go-back="dialogStack.length > 1"
+      :pages="pages"
+      @back="dialogBack"
+      @open="openLinked"
     />
   </div>
 </template>
@@ -966,6 +1071,10 @@
 }
 
 .sky-avatar {
+  padding: 0;
+  border: 0;
+  background: none;
+  cursor: pointer;
   border-radius: 50%;
   animation: halo 6s ease-in-out infinite;
 }
@@ -990,7 +1099,7 @@
   font-size: 14px;
   letter-spacing: 0.15em;
   white-space: nowrap;
-  pointer-events: none;
+  cursor: pointer;
   transition: opacity 0.3s ease, letter-spacing 0.4s ease;
 }
 

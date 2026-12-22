@@ -90,6 +90,12 @@ npm run gen:constellations
 
 The script needs Python 3 (standard library only) and `curl`; it downloads the data from GitHub.
 
+The generated data also carries each star's name and Bayer designation. Chinese names for the brightest stars come from `STAR_NAMES_ZH` in the script (Taiwanese usage). Short introductions for well-known constellations live in `src/common/constellation-notes.ts`; others show only computed facts.
+
+## 🪐 Star chart views
+
+A switch at the top right shows the profile (個人), every constellation and named star (星座), or both (全部); the choice is kept in `localStorage` (`skyMode`). Every profile label, the avatar, constellation names and any star open an introduction dialog. Profile nodes and constellations that carry profile content have tabs for the personal entry and the star or constellation.
+
 ## 🔭 Star chart time and place
 
 The home page shows the sky as seen from Taipei at the current time (stars below the horizon sit behind a translucent ground). For development, open the site with `?observatory` (for example `http://localhost:3000/?observatory`) to get a panel that sets the simulated time, runs it faster (up to 3600×) or pauses it, and moves the observer's latitude / longitude. The default observer is defined as `TAIPEI` in `src/common/clock.ts`.
