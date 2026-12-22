@@ -53,6 +53,8 @@
   // Phones: only topic names until a constellation is focused or the view is zoomed in.
   const compact = ref(false)
   const DETAIL_ZOOM = 2
+  // Profile details (sub-labels, captions, faint names) wait until the view is zoomed in.
+  const zoomedIn = () => zoom >= (compact.value ? DETAIL_ZOOM : 1.6)
 
   const avatarSrc = computed(() => props.scene.avatar.data.background
     ? images.assetsImages[props.scene.avatar.data.background]
@@ -306,7 +308,7 @@
           ctx.font = '13px Roboto, sans-serif'
           ctx.fillText(text, c[0], c[1])
           nameBoxes.push(box)
-        } else if (c && c[2] > 0.3 && roomy) {
+        } else if (c && c[2] > 0.3 && zoomedIn()) {
           // Background names only when there is room for them.
           ctx.fillStyle = `rgba(${ink}, ${(dim ? 0.08 : 0.28) * fieldAlpha})`
           ctx.font = '12px Roboto, sans-serif'
@@ -566,7 +568,7 @@
     const onScreen = (b: Box) => b.x + b.w > 0 && b.y + b.h > 0 && b.x < width && b.y < height
     // Details are not cut off at the screen edge: they move to another side or wait.
     const inside = (b: Box) => b.x >= 4 && b.y >= 4 && b.x + b.w <= width - 4 && b.y + b.h <= height - 4
-    const detailed = (group: string) => !compact.value || zoom >= DETAIL_ZOOM || focused.value === group
+    const detailed = (group: string) => zoomedIn() || focused.value === group
 
     const a = project(avatarVec.value)
     if (a && a[2] > 0) {
@@ -1041,7 +1043,6 @@
   inset: 0;
   overflow: hidden;
   background: radial-gradient(ellipse at 50% 40%, #121a3a 0%, #070b1c 55%, #020309 100%);
-  cursor: grab;
   touch-action: none;
   user-select: none;
   outline: none;
