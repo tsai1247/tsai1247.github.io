@@ -280,8 +280,9 @@
       const points = figure.stars.map(s => project(s.v))
       const draw = mine && !reducedMotion ? clamp01((t - ENTER_START - 0.35 - figure.order! * ENTER_STEP) / 1.1) : 1
       const plain = skyInfo.value ? 0.34 : 0.13
-      ctx.strokeStyle = `rgba(${ink}, ${(mine ? (lit ? 0.95 : (dim ? 0.15 : 0.55)) : (dim ? plain * 0.4 : plain)) * shown})`
-      ctx.lineWidth = mine ? (lit ? 1.8 : 1.2) : 0.8
+      // A focused or hovered background constellation lights up like a profile one.
+      ctx.strokeStyle = `rgba(${ink}, ${(mine ? (lit ? 0.95 : (dim ? 0.15 : 0.55)) : (lit ? 0.7 : (dim ? plain * 0.4 : plain))) * shown})`
+      ctx.lineWidth = mine ? (lit ? 1.8 : 1.2) : (lit ? 1.3 : 0.8)
       ctx.beginPath()
       for (const [a, b] of figure.lines) {
         const pa = points[a]
@@ -995,6 +996,10 @@
     } else if (target.kind === 'star') {
       group = parseStarName(target.point.name).abbr || undefined
       at = toVec(target.point.ra, target.point.dec)
+    } else {
+      // The avatar sits on a star (Polaris): approach its constellation.
+      group = parseStarName(props.scene.avatar.name).abbr || undefined
+      at = avatarVec.value
     }
     if (zoomedIn() || (group !== undefined && focused.value === group)) {
       openDialog(target)
@@ -1110,7 +1115,7 @@
       class="sky-pos sky-avatar"
       :style="{ width: `${avatarSize}px`, height: `${avatarSize}px` }"
       type="button"
-      @click="openDialog({ kind: 'avatar' })"
+      @click="approach({ kind: 'avatar' })"
     >
       <v-img
         v-if="avatarSrc"

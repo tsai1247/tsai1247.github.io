@@ -94,7 +94,7 @@ The generated data also carries each star's name and Bayer designation. Chinese 
 
 ## 🪐 Star chart views
 
-A switch at the top right shows the profile (個人), every constellation and named star (星座), or both (全部); the choice is kept in `localStorage` (`skyMode`). Every profile label, the avatar, constellation names and any star open an introduction dialog. While the view is zoomed out, the first tap flies to the constellation (or star) and the second opens its dialog; the avatar opens at once. Profile nodes and constellations that carry profile content have tabs for the personal entry and the star or constellation.
+A switch at the top right shows the profile (個人), every constellation and named star (星座), or both (全部); the choice is kept in `localStorage` (`skyMode`). Every profile label, the avatar, constellation names and any star open an introduction dialog. While the view is zoomed out, the first tap flies to the constellation (or star) and the second opens its dialog. The avatar does the same with its constellation (Ursa Minor). Profile nodes and constellations that carry profile content have tabs for the personal entry and the star or constellation.
 
 Controls: drag to turn the sphere; pinch or scroll to zoom; twist two fingers to rotate the view on touch screens and on a Safari (macOS) trackpad. Chrome and Firefox do not report trackpad rotation to web pages. The locate button returns to the avatar and clears the rotation. In the profile views, a topic out of view gets an arrow at the matching screen edge; it turns the view there without zooming.
 
