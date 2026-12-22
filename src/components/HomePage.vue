@@ -1,58 +1,79 @@
 <script setup lang="ts">
-import { ref } from 'vue'
-import type { Node, Edge } from '@vue-flow/core'  
-import { Position } from '@vue-flow/core'
-import { VueFlow } from '@vue-flow/core'
+import { onBeforeUnmount, ref } from 'vue'
+import type { Edge, Node, VueFlowStore } from '@vue-flow/core'
+import { Position, VueFlow } from '@vue-flow/core'
 
+// Positions are relative; fitView centers the graph in whatever viewport we get.
 const nodes = ref<Node[]>([
   {
     id: 'avatar',
-    type: 'special', // <-- this is the custom node type name
-    position: { x: 600, y: 200 },
+    type: 'special',
+    position: { x: 0, y: 0 },
     data: {
       label: 'Pork',
-      background: 'avatar'
+      background: 'avatar',
     },
   },
-    {
+  {
     id: 'linkedIn',
-    type: 'special', // <-- this is the custom node type name
-    position: { x: 600, y: 400 },
+    type: 'special',
+    position: { x: 0, y: 200 },
     data: {
-      label: 'Node 4',
+      label: 'LinkedIn',
       background: 'linkedIn',
       url: 'https://www.linkedin.com/in/wen-lung-tsai-357330209',
-      position: Position.Top
+      position: Position.Top,
     },
   },
 ])
 
-// these are our edges
 const edges = ref<Edge[]>([
   {
-    id: 'e3->4',
+    id: 'avatar->linkedIn',
     type: 'special',
     source: 'avatar',
     target: 'linkedIn',
-
     data: {
       text: 'my linkedin',
-    }
+    },
   },
 ])
+
+const FIT_OPTIONS = { padding: 0.3, maxZoom: 1 }
+let flow: VueFlowStore | undefined
+
+function refit () {
+  flow?.fitView(FIT_OPTIONS)
+}
+
+function onPaneReady (instance: VueFlowStore) {
+  flow = instance
+  refit()
+  window.addEventListener('resize', refit)
+}
+
+onBeforeUnmount(() => window.removeEventListener('resize', refit))
 </script>
 
 <template>
-  <VueFlow :nodes="nodes" :edges="edges"
-    :min-zoom="1" :max-zoom="1" :zoom-on-pinch="false" :zoom-on-double-click="false"
+  <VueFlow
+    class="home-flow"
+    :edges="edges"
+    :max-zoom="1"
+    :min-zoom="0.4"
+    :nodes="nodes"
+    :nodes-draggable="false"
     :pan-on-drag="false"
+    :pan-on-scroll="false"
+    :zoom-on-double-click="false"
+    :zoom-on-pinch="false"
+    :zoom-on-scroll="false"
+    @pane-ready="onPaneReady"
   >
-    <!-- bind your custom node type to a component by using slots, slot names are always `node-<type>` -->
     <template #node-special="specialNodeProps">
       <SpecialNode v-bind="specialNodeProps" />
     </template>
 
-    <!-- bind your custom edge type to a component by using slots, slot names are always `edge-<type>` -->
     <template #edge-special="specialEdgeProps">
       <SpecialEdge v-bind="specialEdgeProps" />
     </template>
@@ -60,10 +81,11 @@ const edges = ref<Edge[]>([
 </template>
 
 <style>
-/* import the necessary styles for Vue Flow to work */
 @import '@vue-flow/core/dist/style.css';
-
-/* import the default theme, this is optional but generally recommended */
 @import '@vue-flow/core/dist/theme-default.css';
 
+.home-flow {
+  width: 100%;
+  height: 100vh;
+}
 </style>

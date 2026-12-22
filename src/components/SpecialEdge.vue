@@ -25,7 +25,7 @@ export default {
         position: 'absolute',
         transform: `translate(-50%, -50%) translate(${path[1]}px,${path[2]}px)`,
       }"
-      class="nodrag nopan text-white"
+      class="nodrag nopan text-high-emphasis"
     >
       {{ data.text }}
     </div>
