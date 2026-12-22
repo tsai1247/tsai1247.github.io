@@ -219,13 +219,16 @@
       drawStar(ctx, p[0], p[1], r, dark ? star.color : ink, alpha, dark && star.mag < 1.8)
     }
 
-    // Constellation figures: background ones faint, profile ones bright.
+    // Constellation figures: background ones faint and behind the ground; profile ones bright
+    // and drawn over the ground, so they stay visible below the horizon.
     ctx.lineCap = 'round'
-    for (const figure of figures.value) {
+    const drawFigure = (figure: (typeof figures.value)[number]) => {
       const mine = figure.order !== undefined
-      const shown = mine ? enter(figure.order!) : fieldAlpha
+      // Slightly softer below the horizon, to read as "under the ground".
+      const below = mine && altitudeOf(figure.centre) < 0 ? 0.75 : 1
+      const shown = (mine ? enter(figure.order!) : fieldAlpha) * below
       if (shown <= 0) {
-        continue
+        return
       }
       const dim = hovered.value !== undefined && hovered.value !== figure.id
       const lit = hovered.value === figure.id
@@ -261,8 +264,19 @@
         }
       }
     }
+    for (const figure of figures.value) {
+      if (figure.order === undefined) {
+        drawFigure(figure)
+      }
+    }
+    drawGround(ctx, dark, ink)
+    for (const figure of figures.value) {
+      if (figure.order !== undefined) {
+        drawFigure(figure)
+      }
+    }
 
-    // Avatar to topics: dotted great-circle arcs.
+    // Avatar to topics: dotted great-circle arcs, over the ground too.
     for (const arc of arcs.value) {
       const lit = hovered.value === arc.group
       const shown = enter(arc.order)
@@ -288,8 +302,6 @@
       ctx.stroke()
       ctx.setLineDash([])
     }
-
-    drawGround(ctx, dark, ink)
   }
 
   // ---- Ground: everything below the horizon, drawn as a mesh of small patches so the
@@ -868,7 +880,7 @@
 }
 
 .sky-below {
-  opacity: 0.4;
+  opacity: 0.85;
 }
 
 .sky-readout {

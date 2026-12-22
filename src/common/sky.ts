@@ -1,5 +1,6 @@
 import type { Constellation } from '@/common/constellations'
 import type { TreeNode } from '@/common/graph'
+import { TAIPEI } from '@/common/clock'
 import { constellations, PICKABLE } from '@/common/constellations'
 
 /**
@@ -55,6 +56,16 @@ export interface SkyScene {
   links: { to: SkyPoint, group: string, order: number }[]
 }
 
+// Branches only use constellations that climb at least this high (degrees) for the default
+// observer, so none is stuck near or below the horizon all night.
+const MIN_PEAK_ALTITUDE = 25
+
+/** Highest altitude a constellation reaches for the default observer (its centre's transit). */
+function peakAltitude (c: Constellation) {
+  const dec = c.sky.reduce((sum, [, d]) => sum + d, 0) / c.sky.length
+  return 90 - Math.abs(TAIPEI.lat - dec)
+}
+
 // Angular distance of extra stars from their parent, in degrees.
 const EXTRA_DEG = 2.5
 
@@ -82,7 +93,8 @@ function walk (topic: TreeNode, id: string): TreeItem[] {
  * too many spare ones; otherwise the smallest that fits; otherwise the largest left.
  */
 function pickConstellation (size: number, used: Set<string>): Constellation {
-  const free = constellations.slice(0, PICKABLE).filter(c => !used.has(c.id))
+  const free = constellations.slice(0, PICKABLE)
+    .filter(c => !used.has(c.id) && peakAltitude(c) >= MIN_PEAK_ALTITUDE)
   return free.find(c => c.stars.length >= size && c.stars.length <= size * 1.6 + 2)
     ?? free.filter(c => c.stars.length >= size).sort((a, b) => a.stars.length - b.stars.length)[0]
     ?? [...free].sort((a, b) => b.stars.length - a.stars.length)[0]!
