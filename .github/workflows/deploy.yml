@@ -23,6 +23,7 @@ jobs:
       - name: Install and Build
         run: |
           npm ci
+          npm run type-check
           npm run build
       - name: Upload artifact
         uses: actions/upload-pages-artifact@v3
