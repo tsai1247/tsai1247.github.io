@@ -110,3 +110,49 @@ export function starColor (bv: number): string {
   }
   return stops[stops.length - 1]![1].join(', ')
 }
+
+/** Local sidereal time in degrees (J2000 coordinates, precession ignored). */
+export function siderealDeg (time: number, lon: number): number {
+  const jd = time / 86_400_000 + 2_440_587.5
+  const gmst = 280.460_618_37 + 360.985_647_366_29 * (jd - 2_451_545)
+  return ((gmst + lon) % 360 + 360) % 360
+}
+
+/**
+ * Equatorial (RA/Dec) to horizon frame for an observer: rows are the unit vectors of the
+ * horizon frame (x north, y east, z zenith) in equatorial coordinates.
+ */
+export function equatorialToHorizon (time: number, lat: number, lon: number): Mat3 {
+  const lst = siderealDeg(time, lon) * RAD
+  const phi = lat * RAD
+  // Meridian frame: x toward hour angle 0 on the equator, y toward the east point, z the pole.
+  const mx: Vec3 = [Math.cos(lst), Math.sin(lst), 0]
+  const my: Vec3 = [-Math.sin(lst), Math.cos(lst), 0]
+  const mz: Vec3 = [0, 0, 1]
+  const comb = (a: number, u: Vec3, b: number, w: Vec3): Vec3 => [a * u[0] + b * w[0], a * u[1] + b * w[1], a * u[2] + b * w[2]]
+  const north = comb(-Math.sin(phi), mx, Math.cos(phi), mz)
+  const zenith = comb(Math.cos(phi), mx, Math.sin(phi), mz)
+  return [...north, ...my, ...zenith] as Mat3
+}
+
+/**
+ * Camera in the horizon frame looking at azimuth `az` (from north through east) and
+ * altitude `alt` (radians). `alt` may run past ±90°, which turns the view over the zenith.
+ */
+export function horizonView (az: number, alt: number): Mat3 {
+  const f: Vec3 = [Math.cos(alt) * Math.cos(az), Math.cos(alt) * Math.sin(az), Math.sin(alt)]
+  const u: Vec3 = [-Math.sin(alt) * Math.cos(az), -Math.sin(alt) * Math.sin(az), Math.cos(alt)]
+  // The horizon frame is left-handed seen from inside, so right = up × forward (west when facing south).
+  const r = cross(u, f)
+  return [...r, ...u, ...f] as Mat3
+}
+
+export function multiply (a: Mat3, b: Mat3): Mat3 {
+  const out = Array.from({ length: 9 }, () => 0) as Mat3
+  for (let i = 0; i < 3; i++) {
+    for (let j = 0; j < 3; j++) {
+      out[i * 3 + j] = a[i * 3]! * b[j]! + a[i * 3 + 1]! * b[3 + j]! + a[i * 3 + 2]! * b[6 + j]!
+    }
+  }
+  return out
+}

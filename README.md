@@ -89,3 +89,7 @@ npm run gen:constellations
 ```
 
 The script needs Python 3 (standard library only) and `curl`; it downloads the data from GitHub.
+
+## 🔭 Star chart time and place
+
+The home page shows the sky as seen from Taipei at the current time (stars below the horizon sit behind a translucent ground). For development, open the site with `?observatory` (for example `http://localhost:3000/?observatory`) to get a panel that sets the simulated time, runs it faster (up to 3600×) or pauses it, and moves the observer's latitude / longitude. The default observer is defined as `TAIPEI` in `src/common/clock.ts`.

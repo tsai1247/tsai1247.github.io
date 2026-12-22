@@ -4,7 +4,8 @@
   import { useTheme } from 'vuetify'
   import images from '@/common/images'
   import { navigate } from '@/common/navigate'
-  import { lookAt, normalize, rotate, slerp, starColor, toCamera, toVec } from '@/common/sphere'
+  import { simulatedNow, skyClock } from '@/common/clock'
+  import { equatorialToHorizon, horizonView, multiply, normalize, slerp, starColor, toCamera, toVec } from '@/common/sphere'
   import { starfield } from '@/common/starfield'
 
   const props = defineProps<{ scene: SkyScene }>()
@@ -78,30 +79,69 @@
     return { ...link, points: Array.from({ length: 49 }, (_, i) => slerp(avatarVec.value, to, i / 48)) }
   }))
 
-  /** Initial view: the avatar and the topics close enough to share the screen with it. */
-  function homeForward (): Vec3 {
-    const a = avatarVec.value
-    const sum: Vec3 = [a[0] * 1.5, a[1] * 1.5, a[2] * 1.5]
-    for (const arc of arcs.value) {
-      const v = arc.points[arc.points.length - 1]!
-      if (a[0] * v[0] + a[1] * v[1] + a[2] * v[2] > Math.cos(70 * Math.PI / 180)) {
-        sum[0] += v[0]
-        sum[1] += v[1]
-        sum[2] += v[2]
-      }
-    }
-    return normalize(sum)
+  // ---- Time and place readout ----
+
+  const readout = ref('')
+  const timeFormat = new Intl.DateTimeFormat('zh-TW', {
+    year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hour12: false,
+  })
+  function updateReadout () {
+    readout.value = `${timeFormat.format(simulatedNow())} · ${skyClock.observer.name}`
   }
+  let readoutTimer = 0
 
   // ---- View state ----
+  // The view is an azimuth / altitude in the observer's horizon frame; the sky turns under it
+  // with (simulated) time.
 
-  let camera: Mat3 = lookAt(homeForward())
+  const RAD = Math.PI / 180
+  let toHorizon: Mat3 = equatorialToHorizon(simulatedNow(), skyClock.observer.lat, skyClock.observer.lon)
+  let viewAz = 0
+  let viewAlt = 30 * RAD
+  let camera: Mat3 = multiply(horizonView(viewAz, viewAlt), toHorizon)
+
+  function updateCamera () {
+    toHorizon = equatorialToHorizon(simulatedNow(), skyClock.observer.lat, skyClock.observer.lon)
+    camera = multiply(horizonView(viewAz, viewAlt), toHorizon)
+  }
+
+  /** Altitude (radians) of an equatorial vector right now. */
+  const altitudeOf = (v: Vec3) => Math.asin(Math.max(-1, Math.min(1, toCamera(toHorizon, v)[2])))
+  const azimuthOf = (v: Vec3) => {
+    const h = toCamera(toHorizon, v)
+    return Math.atan2(h[1], h[0])
+  }
+
+  /**
+   * Initial view: toward the avatar and the topics above the horizon near it, high enough to
+   * show some sky and low enough to keep the horizon in view.
+   */
+  function homeView () {
+    const targets = [avatarVec.value, avatarVec.value]
+    for (const arc of arcs.value) {
+      const v = arc.points[arc.points.length - 1]!
+      const a = avatarVec.value
+      if (altitudeOf(v) > 0 && a[0] * v[0] + a[1] * v[1] + a[2] * v[2] > Math.cos(70 * RAD)) {
+        targets.push(v)
+      }
+    }
+    let x = 0
+    let y = 0
+    let alt = 0
+    for (const v of targets) {
+      x += Math.cos(azimuthOf(v))
+      y += Math.sin(azimuthOf(v))
+      alt += altitudeOf(v)
+    }
+    return { az: Math.atan2(y, x), alt: Math.min(50 * RAD, Math.max(18 * RAD, alt / targets.length)) }
+  }
+
   let zoom = startZoom()
   let width = 0
   let height = 0
   let baseScale = 1
   let velocity = { x: 0, y: 0 }
-  let recenter: { from: Vec3, to: Vec3, start: number } | undefined
+  let recenter: { from: { az: number, alt: number }, to: { az: number, alt: number }, start: number } | undefined
   let startTime = 0
   let raf = 0
 
@@ -248,6 +288,102 @@
       ctx.stroke()
       ctx.setLineDash([])
     }
+
+    drawGround(ctx, dark, ink)
+  }
+
+  // ---- Ground: everything below the horizon, drawn as a mesh of small patches so the
+  //      stereographic curve stays exact at any view angle ----
+
+  const COMPASS: [number, string, boolean][] = [
+    [0, '北', true], [45, '東北', false], [90, '東', true], [135, '東南', false],
+    [180, '南', true], [225, '西南', false], [270, '西', true], [315, '西北', false],
+  ]
+  const AZ_STEP = 5 * RAD
+  const ALT_STEP = 6 * RAD
+  // Ground patches may reach further behind the viewer than stars: they must cover the corners.
+  const GROUND_CLIP = -0.7
+
+  function projectHorizon (view: Mat3, az: number, alt: number): [number, number] | undefined {
+    const v: Vec3 = [Math.cos(alt) * Math.cos(az), Math.cos(alt) * Math.sin(az), Math.sin(alt)]
+    const c = toCamera(view, v)
+    if (c[2] < GROUND_CLIP) {
+      return undefined
+    }
+    const k = 2 * pixelScale() / (1 + c[2])
+    return [width / 2 + k * c[0], height / 2 - k * c[1]]
+  }
+
+  function drawGround (ctx: CanvasRenderingContext2D, dark: boolean, ink: string) {
+    const view = horizonView(viewAz, viewAlt)
+    const azSteps = Math.round(2 * Math.PI / AZ_STEP)
+    const altSteps = Math.round(Math.PI / 2 / ALT_STEP)
+    const grid: ([number, number] | undefined)[][] = []
+    for (let j = 0; j <= altSteps; j++) {
+      const row: ([number, number] | undefined)[] = []
+      for (let i = 0; i <= azSteps; i++) {
+        row.push(projectHorizon(view, i * AZ_STEP, -j * ALT_STEP))
+      }
+      grid.push(row)
+    }
+
+    // Translucent, so stars and labels below the horizon still show faintly.
+    ctx.fillStyle = dark ? 'rgba(6, 10, 9, 0.86)' : 'rgba(118, 138, 124, 0.78)'
+    ctx.beginPath()
+    for (let j = 0; j < altSteps; j++) {
+      for (let i = 0; i < azSteps; i++) {
+        const quad = [grid[j]![i], grid[j]![i + 1], grid[j + 1]![i + 1], grid[j + 1]![i]]
+        if (quad.every(Boolean)) {
+          ctx.moveTo(quad[0]![0], quad[0]![1])
+          for (const q of quad.slice(1)) {
+            ctx.lineTo(q![0], q![1])
+          }
+          ctx.closePath()
+        }
+      }
+    }
+    // Patches overlap slightly at shared edges; nonzero fill keeps them seamless.
+    ctx.fill('nonzero')
+
+    // Horizon line with a soft glow above it.
+    const horizon = grid[0]!
+    const strokeHorizon = () => {
+      ctx.beginPath()
+      let pen = false
+      for (const p of horizon) {
+        if (p) {
+          if (pen) {
+            ctx.lineTo(p[0], p[1])
+          } else {
+            ctx.moveTo(p[0], p[1])
+          }
+          pen = true
+        } else {
+          pen = false
+        }
+      }
+      ctx.stroke()
+    }
+    ctx.lineCap = 'round'
+    ctx.strokeStyle = dark ? 'rgba(120, 150, 210, 0.10)' : 'rgba(255, 255, 255, 0.35)'
+    ctx.lineWidth = 26
+    strokeHorizon()
+    ctx.strokeStyle = `rgba(${ink}, ${dark ? 0.55 : 0.5})`
+    ctx.lineWidth = 1.2
+    strokeHorizon()
+
+    // Compass points just below the horizon.
+    ctx.textAlign = 'center'
+    ctx.textBaseline = 'middle'
+    for (const [deg, name, major] of COMPASS) {
+      const p = projectHorizon(view, deg * RAD, -2.5 * RAD)
+      if (p && p[0] > -40 && p[0] < width + 40 && p[1] > -40 && p[1] < height + 40) {
+        ctx.font = major ? '600 15px Roboto, sans-serif' : '12px Roboto, sans-serif'
+        ctx.fillStyle = `rgba(${ink}, ${major ? 0.85 : 0.5})`
+        ctx.fillText(name, p[0], p[1])
+      }
+    }
+    ctx.textBaseline = 'alphabetic'
   }
 
   function drawStar (ctx: CanvasRenderingContext2D, x: number, y: number, r: number, rgb: string, alpha: number, glow: boolean) {
@@ -295,10 +431,11 @@
   interface Box { x: number, y: number, w: number, h: number }
   const hits = (a: Box, b: Box) => a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h
 
-  function place (el: HTMLElement | undefined, box: Box | undefined) {
+  function place (el: HTMLElement | undefined, box: Box | undefined, below = false) {
     if (!el) {
       return
     }
+    el.classList.toggle('sky-below', below)
     if (box) {
       el.style.transform = `translate(${box.x}px, ${box.y}px)`
       el.style.visibility = 'visible'
@@ -324,7 +461,7 @@
       const size = avatarSize.value
       const box = { x: a[0] - size / 2, y: a[1] - size / 2, w: size, h: size }
       taken.push(box)
-      place(avatarEl.value, box)
+      place(avatarEl.value, box, altitudeOf(avatarVec.value) < 0)
     } else {
       place(avatarEl.value, undefined)
     }
@@ -356,7 +493,7 @@
         ?? (label.kind === 'topic' ? candidates[0] : undefined)
       if (box && onScreen(box)) {
         taken.push(box)
-        place(el, box)
+        place(el, box, altitudeOf(labelVecs.value[index]!) < 0)
       } else {
         place(el, undefined)
       }
@@ -381,7 +518,7 @@
         place(el, undefined)
       } else {
         taken.push(box)
-        place(el, box)
+        place(el, box, altitudeOf(full.centre) < 0)
       }
     }
   }
@@ -396,15 +533,19 @@
     if (recenter) {
       const k = clamp01((now - recenter.start) / 700)
       const ease = k < 0.5 ? 2 * k * k : 1 - (-2 * k + 2) ** 2 / 2
-      camera = lookAt(slerp(recenter.from, recenter.to, ease))
+      // Shortest way round in azimuth.
+      const dAz = Math.atan2(Math.sin(recenter.to.az - recenter.from.az), Math.cos(recenter.to.az - recenter.from.az))
+      viewAz = recenter.from.az + dAz * ease
+      viewAlt = recenter.from.alt + (recenter.to.alt - recenter.from.alt) * ease
       if (k >= 1) {
         recenter = undefined
       }
     } else if (!dragging && (Math.abs(velocity.x) > 1e-5 || Math.abs(velocity.y) > 1e-5)) {
       // Glide after a flick.
-      camera = rotate(camera, velocity.x, velocity.y)
+      turnRad(velocity.x, velocity.y)
       velocity = { x: velocity.x * 0.92, y: velocity.y * 0.92 }
     }
+    updateCamera()
     draw(t)
     layoutDom()
     raf = requestAnimationFrame(frame)
@@ -417,9 +558,18 @@
   let moved = 0
   let suppressClick = false
 
+  /** Sky follows the pointer: right turns the view left (west to east), down tilts it up. */
+  function turnRad (dx: number, dy: number) {
+    // Past the zenith the view is upside down, so horizontal drags reverse.
+    viewAz -= dx * Math.sign(Math.cos(viewAlt) || 1)
+    viewAlt += dy
+    // Keep the altitude in (-π, π] so it can wrap over the zenith and nadir indefinitely.
+    viewAlt = Math.atan2(Math.sin(viewAlt), Math.cos(viewAlt))
+  }
+
   function turn (dx: number, dy: number) {
     const s = pixelScale()
-    camera = rotate(camera, dx / s, dy / s)
+    turnRad(dx / s, dy / s)
     recenter = undefined
   }
 
@@ -516,11 +666,15 @@
 
   function goHome () {
     velocity = { x: 0, y: 0 }
-    recenter = { from: [camera[6], camera[7], camera[8]], to: homeForward(), start: performance.now() }
+    recenter = { from: { az: viewAz, alt: viewAlt }, to: homeView(), start: performance.now() }
     zoom = startZoom()
   }
 
   onMounted(() => {
+    const home = homeView()
+    viewAz = home.az
+    viewAlt = home.alt
+    updateCamera()
     resize()
     window.addEventListener('resize', resize)
     root.value?.addEventListener('wheel', onWheel, { passive: false })
@@ -531,10 +685,13 @@
       }
     })
     raf = requestAnimationFrame(frame)
+    updateReadout()
+    readoutTimer = window.setInterval(updateReadout, 250)
   })
 
   onBeforeUnmount(() => {
     cancelAnimationFrame(raf)
+    clearInterval(readoutTimer)
     window.removeEventListener('resize', resize)
     root.value?.removeEventListener('wheel', onWheel)
   })
@@ -625,6 +782,10 @@
       </div>
     </div>
 
+    <div class="sky-readout">
+      {{ readout }}
+    </div>
+
     <v-btn
       aria-label="回到頭像"
       class="sky-home"
@@ -704,6 +865,22 @@
 .caption-lit {
   opacity: 1;
   letter-spacing: 0.25em;
+}
+
+.sky-below {
+  opacity: 0.4;
+}
+
+.sky-readout {
+  position: absolute;
+  left: 16px;
+  bottom: 20px;
+  color: rgb(var(--v-theme-on-background));
+  opacity: 0.7;
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.05em;
+  pointer-events: none;
 }
 
 .sky-home {
