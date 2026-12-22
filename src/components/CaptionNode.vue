@@ -15,8 +15,8 @@ defineEmits(['updateNodeInternals'])
 <style scoped>
 .caption-node {
   color: rgb(var(--v-theme-on-background));
-  opacity: 0.55;
-  font-size: 12px;
+  opacity: 0.6;
+  font-size: 14px;
   letter-spacing: 0.15em;
   white-space: nowrap;
   pointer-events: none;

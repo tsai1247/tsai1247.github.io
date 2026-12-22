@@ -1,11 +1,12 @@
 <script setup lang="ts">
 import type { NodeProps } from '@vue-flow/core'
 import { Handle, Position } from '@vue-flow/core'
+import { PENDING_TEXT } from '@/common/graph'
 import { navigate } from '@/common/navigate'
 import { DOT_SIZE } from '@/common/sky'
 
 // data: { variant: 'topic' | 'leaf' | 'bare', side: 'left' | 'right',
-//         label?, sub?, icon?, link?, collapsed?, summary?, onToggle? }
+//         label?, sub?, icon?, link?, pending?, collapsed?, summary?, onToggle? }
 const props = defineProps<NodeProps>()
 defineEmits(['updateNodeInternals'])
 
@@ -13,6 +14,8 @@ const router = useRouter()
 const dot = computed(() => DOT_SIZE[props.data.variant as keyof typeof DOT_SIZE])
 const topic = computed(() => props.data.variant === 'topic')
 const toggleable = computed(() => typeof props.data.onToggle === 'function')
+// A placeholder with no name of its own shows only the status.
+const bareStatus = computed(() => props.data.pending && props.data.label === PENDING_TEXT)
 
 // The edge anchor is the dot's centre, whichever side the label is on.
 const handleStyle = computed(() => ({
@@ -33,7 +36,7 @@ function activate () {
 <template>
   <div
     class="star-node"
-    :class="[`star-${data.variant}`, `side-${data.side}`]"
+    :class="[`star-${data.variant}`, `side-${data.side}`, { 'star-pending': data.pending }]"
   >
     <span
       class="star-dot"
@@ -49,10 +52,10 @@ function activate () {
       @keydown.enter="activate"
     >
       <v-icon
-        v-if="data.icon"
+        v-if="data.icon || bareStatus"
         :color="topic ? 'primary' : undefined"
-        :icon="data.icon"
-        :size="topic ? 18 : 14"
+        :icon="bareStatus ? 'mdi-telescope' : data.icon"
+        :size="topic ? 22 : 17"
       />
       <span class="star-text">
         <span>{{ data.label }}</span>
@@ -60,6 +63,13 @@ function activate () {
           v-if="data.sub"
           class="star-sub text-medium-emphasis"
         >{{ data.sub }}</span>
+        <span
+          v-if="data.pending && !bareStatus"
+          class="star-sub star-status"
+        ><v-icon
+          icon="mdi-telescope"
+          size="13"
+        /> {{ PENDING_TEXT }}</span>
         <span
           v-if="data.summary"
           class="star-summary text-medium-emphasis"
@@ -69,7 +79,7 @@ function activate () {
         v-if="data.link"
         class="text-medium-emphasis"
         icon="mdi-open-in-new"
-        size="12"
+        size="14"
       />
       <v-btn
         v-if="toggleable"
@@ -77,7 +87,7 @@ function activate () {
         :aria-label="data.collapsed ? `展開${data.label}` : `收合${data.label}`"
         density="compact"
         :icon="data.collapsed ? 'mdi-plus-circle-outline' : 'mdi-minus-circle-outline'"
-        size="x-small"
+        size="small"
         variant="text"
         @click.stop="data.onToggle()"
         @keydown.enter.stop
@@ -124,19 +134,19 @@ function activate () {
   display: flex;
   align-items: center;
   gap: 6px;
-  padding: 3px 8px;
+  padding: 4px 10px;
   border-radius: 8px;
   background: rgba(var(--v-theme-surface), 0.72);
   backdrop-filter: blur(2px);
   color: rgb(var(--v-theme-on-surface));
-  font-size: 13px;
+  font-size: 16px;
   white-space: nowrap;
   text-align: left;
 }
 
 .star-topic-label {
-  padding: 5px 10px;
-  font-size: 15px;
+  padding: 6px 12px;
+  font-size: 19px;
   font-weight: 700;
 }
 
@@ -147,16 +157,51 @@ function activate () {
 }
 
 .star-sub {
-  font-size: 11px;
+  font-size: 13px;
   font-weight: 400;
 }
 
 .star-summary {
-  max-width: 220px;
+  max-width: 260px;
   margin-top: 1px;
-  font-size: 11px;
+  font-size: 13px;
   font-weight: 400;
   white-space: normal;
+}
+
+/* Placeholder: a faint, hollow, slowly twinkling star with a dashed label. */
+.star-pending .star-dot {
+  background: transparent;
+  border: 1.5px solid rgba(var(--v-theme-on-background), 0.8);
+  box-shadow: 0 0 6px 1px rgba(var(--v-theme-on-background), 0.35);
+  animation: twinkle 3s ease-in-out infinite;
+}
+
+.star-pending .star-label {
+  background: rgba(var(--v-theme-surface), 0.45);
+  outline: 1px dashed rgba(var(--v-theme-on-surface), 0.35);
+  outline-offset: -1px;
+  color: rgba(var(--v-theme-on-surface), 0.7);
+  font-style: italic;
+  letter-spacing: 0.08em;
+}
+
+.star-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  opacity: 0.8;
+}
+
+@keyframes twinkle {
+  0%, 100% { opacity: 0.9; }
+  50% { opacity: 0.35; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .star-pending .star-dot {
+    animation: none;
+  }
 }
 
 .star-action {

@@ -28,9 +28,9 @@ export interface SkyOptions {
 
 const ROOT_ID = 'n'
 // Graph units per unit of median star spacing, and the largest allowed constellation size.
-const SPACING = 110
+const SPACING = 90
 const MAX_SIZE: Record<SkyLayout, { w: number, h: number }> = {
-  wide: { w: 520, h: 520 },
+  wide: { w: 380, h: 340 },
   narrow: { w: 290, h: 560 },
 }
 const EXTRA_DISTANCE = 70

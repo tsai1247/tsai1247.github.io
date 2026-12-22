@@ -9,17 +9,25 @@ export interface TreeNode {
   link?: string
   /** Image key in src/assets (root node). */
   background?: string
+  /** Not written yet: shown as a faint star marked "under observation". */
+  pending?: boolean
   children?: TreeNode[]
 }
+
+export const PENDING_TEXT = '觀測研究中'
+
+/** A placeholder node for content that is still to come. */
+export const pending = (label = PENDING_TEXT): TreeNode => ({ label, pending: true })
 
 /** Computes node positions from measured node sizes. */
 export type LayoutFn = (nodes: GraphNode[]) => Record<string, XYPosition>
 
 /** "A（a1、a2）、B" — every label below `node`, nested in parentheses. */
 export function summarize (node: TreeNode): string {
-  return (node.children ?? [])
+  const parts = (node.children ?? [])
     .map(child => child.children?.length ? `${child.label}（${summarize(child)}）` : child.label)
-    .join('、')
+  // Several placeholders read as one.
+  return parts.filter((part, i) => part !== PENDING_TEXT || parts.indexOf(part) === i).join('、')
 }
 
 /** Ids of nodes with children at `minDepth` or deeper (for a default collapsed set). */
