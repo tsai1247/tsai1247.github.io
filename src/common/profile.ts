@@ -4,15 +4,14 @@ import { collapsibleIds } from '@/common/graph'
 import { buildSky } from '@/common/sky'
 
 /**
- * Content for the profile graph (/profile). Every node can have `children`, to any depth.
+ * Content for the home page star chart. Every node can have `children`, to any depth.
  * Fields: label, sub (second line), icon (mdi-*), link ('/path' in-site, else new tab).
  * Layout is automatic: each top-level branch becomes a real constellation, picked by size.
  * Everything marked TODO is a placeholder.
  */
 export const profileTree: TreeNode = {
-  label: 'Home',
+  label: 'tsai1247',
   background: 'avatar',
-  link: '/',
   children: [
     {
       label: '關於我',

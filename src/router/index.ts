@@ -11,7 +11,11 @@ import { routes } from 'vue-router/auto-routes'
 
 const router = createRouter({
   history: createWebHistory(import.meta.env.BASE_URL),
-  routes: setupLayouts(routes),
+  routes: [
+    ...setupLayouts(routes),
+    // Old address of the star chart, now the home page.
+    { path: '/profile', redirect: '/' },
+  ],
 })
 
 // Workaround for https://github.com/vitejs/vite/issues/11804

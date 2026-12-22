@@ -14,7 +14,6 @@ declare module 'vue' {
     AppFooter: typeof import('./components/AppFooter.vue')['default']
     CaptionNode: typeof import('./components/CaptionNode.vue')['default']
     FlowGraph: typeof import('./components/FlowGraph.vue')['default']
-    HomePage: typeof import('./components/HomePage.vue')['default']
     NodeHandles: typeof import('./components/NodeHandles.vue')['default']
     RouterLink: typeof import('vue-router')['RouterLink']
     RouterView: typeof import('vue-router')['RouterView']
