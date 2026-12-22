@@ -47,10 +47,11 @@
   background-position: center center;
   background-repeat: no-repeat;
   background-size: cover;
+  background-attachment: fixed;
 }
 
 .theme-toggle {
-  position: absolute;
+  position: fixed;
   z-index: 10;
 }
 </style>

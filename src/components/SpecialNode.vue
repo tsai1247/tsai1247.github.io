@@ -1,48 +1,67 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue'
-import { Position, Handle } from '@vue-flow/core'
 import type { NodeProps } from '@vue-flow/core'
-import images from "@/common/images";
+import images from '@/common/images'
+import { navigate } from '@/common/navigate'
 
-const assetsImages = images.assetsImages;
+// data: { label, link?, background? (image key in src/assets) | icon? (mdi icon) }
 const props = defineProps<NodeProps>()
-defineEmits(["updateNodeInternals"]);
+defineEmits(['updateNodeInternals'])
 
-const x = computed(() => `${Math.round(props.position.x)}px`)
-const y = computed(() => `${Math.round(props.position.y)}px`)
+const router = useRouter()
+const assetsImages = images.assetsImages
 
-function goto(url: string|undefined) {
-  if(url == undefined) {
-    return;
-  }
-  window.open(url, '_blank');
-}
+const src = computed(() => props.data.background ? assetsImages[props.data.background] : undefined)
 </script>
 
 <template>
-  <div class="pa-0 ma-0 process-node" @click=goto(data.url) :class="data.url ? `highlight-node` : ``">
-    <v-img class="pa-0 ma-0 rounded-circle" :src="assetsImages[data.background]" />
-  </div>
-  <Handle type="source" :position="data.position ?? Position.Bottom" />
+  <component
+    :is="data.link ? 'button' : 'div'"
+    :aria-label="data.label"
+    class="process-node"
+    :class="{ 'highlight-node': data.link }"
+    @click="navigate(router, data.link)"
+  >
+    <v-img
+      v-if="src"
+      class="rounded-circle"
+      cover
+      eager
+      height="100"
+      :src="src"
+      width="100"
+    />
+    <v-avatar
+      v-else
+      color="surface"
+      size="100%"
+    >
+      <v-icon
+        :icon="data.icon"
+        size="48"
+      />
+    </v-avatar>
+  </component>
+  <NodeHandles />
 </template>
 
 <style scoped>
 .process-node {
-  padding: 10px;
   border-radius: 99px;
   width: 100px;
   height: 100px;
   display: flex;
   align-items: center;
   justify-content: center;
+  overflow: hidden;
 }
 
 .highlight-node {
   cursor: pointer;
 }
 
-.highlight-node:hover {
-  box-shadow: 0 0 0 2px rgba(190, 246, 59, 0.5);
+.highlight-node:hover,
+.highlight-node:focus-visible {
+  outline: none;
   animation: pulse 2s cubic-bezier(0.4, 0, 0.6, 1) infinite;
 }
 
