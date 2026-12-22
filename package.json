@@ -10,7 +10,8 @@
     "preview": "vite preview",
     "deploy": "gh-pages -d dist",
     "type-check": "vue-tsc --build --force",
-    "lint": "eslint . --fix"
+    "lint": "eslint . --fix",
+    "gen:constellations": "python3 scripts/build-constellations.py"
   },
   "dependencies": {
     "@fontsource/roboto": "5.2.7",

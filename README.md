@@ -79,3 +79,13 @@ This project is built with [Vuetify](https://vuetifyjs.com/en/), a UI Library wi
 [MIT](http://opensource.org/licenses/MIT)
 
 Copyright (c) 2016-present Vuetify, LLC
+
+## 🌌 Constellation data
+
+`src/common/constellations.ts` is generated from [d3-celestial](https://github.com/ofrohn/d3-celestial) (BSD-3-Clause). To change which constellations are available, edit `PICK` in `scripts/build-constellations.py`, then run:
+
+```sh
+npm run gen:constellations
+```
+
+The script needs Python 3 (standard library only) and `curl`; it downloads the data from GitHub.
