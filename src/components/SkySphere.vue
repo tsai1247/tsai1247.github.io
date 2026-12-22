@@ -1,0 +1,788 @@
+<script setup lang="ts">
+  import type { SkyLabel, SkyScene, StarKind } from '@/common/sky'
+  import type { Mat3, Vec3 } from '@/common/sphere'
+  import { useTheme } from 'vuetify'
+  import images from '@/common/images'
+  import { navigate } from '@/common/navigate'
+  import { lookAt, normalize, rotate, slerp, starColor, toCamera, toVec } from '@/common/sphere'
+  import { starfield } from '@/common/starfield'
+
+  const props = defineProps<{ scene: SkyScene }>()
+
+  // Half the larger screen side spans this many degrees at zoom 1.
+  const HALF_FOV_DEG = 60
+  const ZOOM_RANGE = [0.35, 4] as const
+  // Points further than this behind the view plane are not drawn (stereographic blows up).
+  const CLIP_Z = -0.15
+  const AVATAR_SIZE = 96
+  const LABEL_GAP = 8
+  // Seconds: when each constellation starts to appear, and the spacing between them.
+  const ENTER_START = 0.25
+  const ENTER_STEP = 0.22
+
+  const theme = useTheme()
+  const router = useRouter()
+  const reducedMotion = typeof window !== 'undefined' && window.matchMedia('(prefers-reduced-motion: reduce)').matches
+
+  const root = ref<HTMLElement>()
+  const canvas = ref<HTMLCanvasElement>()
+  const avatarEl = ref<HTMLElement>()
+  const labelEls: HTMLElement[] = []
+  const captionEls: HTMLElement[] = []
+  const hovered = ref<string>()
+
+  const avatarSrc = computed(() => props.scene.avatar.data.background
+    ? images.assetsImages[props.scene.avatar.data.background]
+    : undefined)
+  const captions = computed(() => props.scene.figures.filter(f => f.order !== undefined))
+  // Topics first, then links, then the rest: who keeps their spot when labels collide.
+  const RANK: Record<StarKind, number> = { topic: 0, leaf: 2, pending: 3 }
+  const labelOrder = computed(() => props.scene.labels
+    .map((label, index) => ({ index, rank: RANK[label.kind] - (label.data.link ? 1 : 0) }))
+    .sort((a, b) => a.rank - b.rank)
+    .map(item => item.index))
+
+  // ---- Precomputed world vectors ----
+
+  function hash (i: number) {
+    const x = Math.sin(i * 12.9898) * 43_758.5453
+    return x - Math.floor(x)
+  }
+
+  interface Star { v: Vec3, mag: number, color: string, phase: number, speed: number }
+  const toStar = (ra: number, dec: number, mag: number, bv: number, seed: number): Star => ({
+    v: toVec(ra, dec),
+    mag,
+    color: starColor(bv),
+    phase: hash(seed) * Math.PI * 2,
+    speed: 1.2 + hash(seed + 0.5) * 2.4,
+  })
+
+  const background: Star[] = []
+  for (let i = 0; i < starfield.length; i += 4) {
+    background.push(toStar(starfield[i]!, starfield[i + 1]!, starfield[i + 2]!, starfield[i + 3]!, i))
+  }
+
+  const figures = computed(() => props.scene.figures.map((figure, f) => {
+    const stars = figure.points.map((p, i) => ({ ...toStar(p.ra, p.dec, p.mag, p.bv, f * 100 + i), kind: p.kind }))
+    const centre = normalize(stars.reduce<Vec3>((sum, s) => [sum[0] + s.v[0], sum[1] + s.v[1], sum[2] + s.v[2]], [0, 0, 0]))
+    return { ...figure, stars, centre }
+  }))
+  const avatarVec = computed(() => toVec(props.scene.avatar.ra, props.scene.avatar.dec))
+  const labelVecs = computed(() => props.scene.labels.map(l => toVec(l.ra, l.dec)))
+  const arcs = computed(() => props.scene.links.map(link => {
+    const to = toVec(link.to.ra, link.to.dec)
+    return { ...link, points: Array.from({ length: 49 }, (_, i) => slerp(avatarVec.value, to, i / 48)) }
+  }))
+
+  /** Initial view: the avatar and the topics close enough to share the screen with it. */
+  function homeForward (): Vec3 {
+    const a = avatarVec.value
+    const sum: Vec3 = [a[0] * 1.5, a[1] * 1.5, a[2] * 1.5]
+    for (const arc of arcs.value) {
+      const v = arc.points[arc.points.length - 1]!
+      if (a[0] * v[0] + a[1] * v[1] + a[2] * v[2] > Math.cos(70 * Math.PI / 180)) {
+        sum[0] += v[0]
+        sum[1] += v[1]
+        sum[2] += v[2]
+      }
+    }
+    return normalize(sum)
+  }
+
+  // ---- View state ----
+
+  let camera: Mat3 = lookAt(homeForward())
+  let zoom = 1
+  let width = 0
+  let height = 0
+  let baseScale = 1
+  let velocity = { x: 0, y: 0 }
+  let recenter: { from: Vec3, to: Vec3, start: number } | undefined
+  let startTime = 0
+  let raf = 0
+
+  const pixelScale = () => baseScale * zoom
+
+  function resize () {
+    const el = root.value
+    const c = canvas.value
+    if (!el || !c) {
+      return
+    }
+    width = el.clientWidth
+    height = el.clientHeight
+    baseScale = Math.max(width, height) / 2 / (2 * Math.tan(HALF_FOV_DEG * Math.PI / 360))
+    const dpr = window.devicePixelRatio || 1
+    c.width = Math.round(width * dpr)
+    c.height = Math.round(height * dpr)
+    c.getContext('2d')!.setTransform(dpr, 0, 0, dpr, 0, 0)
+    for (const el of labelEls) {
+      delete el.dataset.w
+    }
+  }
+
+  /** Screen position and depth of a world vector, or undefined when behind the viewer. */
+  function project (v: Vec3): [number, number, number] | undefined {
+    const c = toCamera(camera, v)
+    if (c[2] < CLIP_Z) {
+      return undefined
+    }
+    const k = 2 * pixelScale() / (1 + c[2])
+    return [width / 2 + k * c[0], height / 2 - k * c[1], c[2]]
+  }
+
+  const clamp01 = (x: number) => Math.min(1, Math.max(0, x))
+  const radiusOf = (mag: number) => Math.min(4.8, Math.max(0.75, (6.2 - mag) * 0.6)) * zoom ** 0.35
+
+  function twinkle (star: Star, t: number) {
+    if (reducedMotion) {
+      return 1
+    }
+    // Two beating waves give an irregular flicker; faint stars flicker more.
+    const amount = star.mag > 3 ? 0.55 : 0.3
+    const wave = (0.5 + 0.5 * Math.sin(t * star.speed + star.phase)) * (0.6 + 0.4 * Math.sin(t * star.speed * 2.3 + star.phase * 1.7))
+    return 1 - amount * wave
+  }
+
+  function hexToRgb (hex: string) {
+    const n = Number.parseInt(hex.slice(1), 16)
+    return `${(n >> 16) & 255}, ${(n >> 8) & 255}, ${n & 255}`
+  }
+
+  // ---- Drawing ----
+
+  function draw (t: number) {
+    const ctx = canvas.value?.getContext('2d')
+    if (!ctx) {
+      return
+    }
+    const dark = theme.global.current.value.dark
+    const primary = hexToRgb(theme.global.current.value.colors.primary)
+    const ink = dark ? '205, 218, 255' : '25, 40, 75'
+    const enter = (order: number) => reducedMotion ? 1 : clamp01((t - ENTER_START - order * ENTER_STEP) / 0.7)
+    const fieldAlpha = reducedMotion ? 1 : clamp01(t / 1.2)
+    ctx.clearRect(0, 0, width, height)
+
+    // Background stars.
+    for (const star of background) {
+      const p = project(star.v)
+      if (!p || p[0] < -10 || p[1] < -10 || p[0] > width + 10 || p[1] > height + 10) {
+        continue
+      }
+      const r = radiusOf(star.mag)
+      const alpha = fieldAlpha * twinkle(star, t) * Math.min(1, 1.4 - star.mag * 0.14)
+      drawStar(ctx, p[0], p[1], r, dark ? star.color : ink, alpha, dark && star.mag < 1.8)
+    }
+
+    // Constellation figures: background ones faint, profile ones bright.
+    ctx.lineCap = 'round'
+    for (const figure of figures.value) {
+      const mine = figure.order !== undefined
+      const shown = mine ? enter(figure.order!) : fieldAlpha
+      if (shown <= 0) {
+        continue
+      }
+      const dim = hovered.value !== undefined && hovered.value !== figure.id
+      const lit = hovered.value === figure.id
+      const points = figure.stars.map(s => project(s.v))
+      const draw = mine && !reducedMotion ? clamp01((t - ENTER_START - 0.35 - figure.order! * ENTER_STEP) / 1.1) : 1
+      ctx.strokeStyle = `rgba(${ink}, ${(mine ? (lit ? 0.95 : (dim ? 0.15 : 0.55)) : (dim ? 0.05 : 0.13)) * shown})`
+      ctx.lineWidth = mine ? (lit ? 1.8 : 1.2) : 0.8
+      ctx.beginPath()
+      for (const [a, b] of figure.lines) {
+        const pa = points[a]
+        const pb = points[b]
+        if (pa && pb) {
+          ctx.moveTo(pa[0], pa[1])
+          ctx.lineTo(pa[0] + (pb[0] - pa[0]) * draw, pa[1] + (pb[1] - pa[1]) * draw)
+        }
+      }
+      ctx.stroke()
+
+      if (mine) {
+        for (const [i, star] of figure.stars.entries()) {
+          const p = points[i]
+          if (p) {
+            drawFigureStar(ctx, p[0], p[1], star, t, shown * (dim ? 0.3 : 1), dark ? star.color : ink, primary)
+          }
+        }
+      } else {
+        const c = project(figure.centre)
+        if (c && c[2] > 0.3) {
+          ctx.fillStyle = `rgba(${ink}, ${(dim ? 0.08 : 0.28) * fieldAlpha})`
+          ctx.font = '12px Roboto, sans-serif'
+          ctx.textAlign = 'center'
+          ctx.fillText(figure.name.split(' ')[0]!, c[0], c[1])
+        }
+      }
+    }
+
+    // Avatar to topics: dotted great-circle arcs.
+    for (const arc of arcs.value) {
+      const lit = hovered.value === arc.group
+      const shown = enter(arc.order)
+      ctx.setLineDash([2, 7])
+      ctx.lineDashOffset = lit && !reducedMotion ? -t * 18 : 0
+      ctx.strokeStyle = `rgba(${ink}, ${(lit ? 0.7 : 0.25) * shown})`
+      ctx.lineWidth = lit ? 1.4 : 1
+      ctx.beginPath()
+      let pen = false
+      for (const v of arc.points) {
+        const p = project(v)
+        if (p && p[2] > 0) {
+          if (pen) {
+            ctx.lineTo(p[0], p[1])
+          } else {
+            ctx.moveTo(p[0], p[1])
+          }
+          pen = true
+        } else {
+          pen = false
+        }
+      }
+      ctx.stroke()
+      ctx.setLineDash([])
+    }
+  }
+
+  function drawStar (ctx: CanvasRenderingContext2D, x: number, y: number, r: number, rgb: string, alpha: number, glow: boolean) {
+    if (glow) {
+      const g = ctx.createRadialGradient(x, y, 0, x, y, r * 4)
+      g.addColorStop(0, `rgba(${rgb}, ${0.45 * alpha})`)
+      g.addColorStop(1, `rgba(${rgb}, 0)`)
+      ctx.fillStyle = g
+      ctx.beginPath()
+      ctx.arc(x, y, r * 4, 0, Math.PI * 2)
+      ctx.fill()
+    }
+    ctx.fillStyle = `rgba(${rgb}, ${alpha})`
+    ctx.beginPath()
+    ctx.arc(x, y, r, 0, Math.PI * 2)
+    ctx.fill()
+  }
+
+  function drawFigureStar (ctx: CanvasRenderingContext2D, x: number, y: number, star: Star & { kind?: StarKind }, t: number, alpha: number, rgb: string, primary: string) {
+    const r = radiusOf(star.mag)
+    if (star.kind === 'pending') {
+      // Not observed yet: a hollow, slowly pulsing ring.
+      const pulse = reducedMotion ? 1 : 0.55 + 0.45 * Math.sin(t * 2 + star.phase)
+      ctx.strokeStyle = `rgba(${rgb}, ${alpha * pulse})`
+      ctx.lineWidth = 1.5
+      ctx.beginPath()
+      ctx.arc(x, y, Math.max(r, 4), 0, Math.PI * 2)
+      ctx.stroke()
+      return
+    }
+    const labelled = star.kind !== undefined
+    drawStar(ctx, x, y, labelled ? Math.max(r, 3.5) : r, rgb, alpha * twinkle(star, t), true)
+    if (star.kind === 'topic') {
+      ctx.strokeStyle = `rgba(${primary}, ${0.6 * alpha})`
+      ctx.lineWidth = 2
+      ctx.beginPath()
+      ctx.arc(x, y, Math.max(r, 3.5) + 4, 0, Math.PI * 2)
+      ctx.stroke()
+    }
+  }
+
+  // ---- DOM overlay: avatar, labels and captions, placed without overlapping ----
+
+  interface Box { x: number, y: number, w: number, h: number }
+  const hits = (a: Box, b: Box) => a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h
+
+  function place (el: HTMLElement | undefined, box: Box | undefined) {
+    if (!el) {
+      return
+    }
+    if (box) {
+      el.style.transform = `translate(${box.x}px, ${box.y}px)`
+      el.style.visibility = 'visible'
+    } else {
+      el.style.visibility = 'hidden'
+    }
+  }
+
+  function measure (el: HTMLElement) {
+    if (!el.dataset.w) {
+      el.dataset.w = String(el.offsetWidth)
+      el.dataset.h = String(el.offsetHeight)
+    }
+    return { w: Number(el.dataset.w), h: Number(el.dataset.h) }
+  }
+
+  function layoutDom () {
+    const taken: Box[] = []
+    const onScreen = (b: Box) => b.x + b.w > 0 && b.y + b.h > 0 && b.x < width && b.y < height
+
+    const a = project(avatarVec.value)
+    if (a && a[2] > 0) {
+      const size = AVATAR_SIZE
+      const box = { x: a[0] - size / 2, y: a[1] - size / 2, w: size, h: size }
+      taken.push(box)
+      place(avatarEl.value, box)
+    } else {
+      place(avatarEl.value, undefined)
+    }
+
+    for (const index of labelOrder.value) {
+      const label = props.scene.labels[index]!
+      const el = labelEls[index]
+      if (!el) {
+        continue
+      }
+      const p = project(labelVecs.value[index]!)
+      if (!p || p[2] < 0.05) {
+        place(el, undefined)
+        continue
+      }
+      const { w, h } = measure(el)
+      const g = LABEL_GAP + (label.kind === 'topic' ? 6 : 2)
+      const [x, y] = p
+      const candidates: Box[] = [
+        { x: x + g, y: y - h / 2, w, h },
+        { x: x - g - w, y: y - h / 2, w, h },
+        { x: x + g / 2, y: y - g / 2 - h, w, h },
+        { x: x + g / 2, y: y + g / 2, w, h },
+        { x: x - g / 2 - w, y: y - g / 2 - h, w, h },
+        { x: x - g / 2 - w, y: y + g / 2, w, h },
+      ]
+      // Topics always show; others give way when there is no free spot.
+      const box = candidates.find(c => !taken.some(t => hits(c, t)))
+        ?? (label.kind === 'topic' ? candidates[0] : undefined)
+      if (box && onScreen(box)) {
+        taken.push(box)
+        place(el, box)
+      } else {
+        place(el, undefined)
+      }
+    }
+
+    for (const [i, figure] of captions.value.entries()) {
+      const el = captionEls[i]
+      if (!el) {
+        continue
+      }
+      const full = figures.value.find(f => f.id === figure.id)!
+      const points = full.stars.map(s => project(s.v)).filter(p => p && p[2] > 0) as [number, number, number][]
+      if (points.length < full.stars.length / 2) {
+        place(el, undefined)
+        continue
+      }
+      const { w, h } = measure(el)
+      const cx = points.reduce((s, p) => s + p[0], 0) / points.length
+      const bottom = Math.max(...points.map(p => p[1]))
+      const box = { x: cx - w / 2, y: bottom + 24, w, h }
+      if (taken.some(t => hits(box, t)) || !onScreen(box)) {
+        place(el, undefined)
+      } else {
+        taken.push(box)
+        place(el, box)
+      }
+    }
+  }
+
+  // ---- Animation loop ----
+
+  function frame (now: number) {
+    if (!startTime) {
+      startTime = now
+    }
+    const t = (now - startTime) / 1000
+    if (recenter) {
+      const k = clamp01((now - recenter.start) / 700)
+      const ease = k < 0.5 ? 2 * k * k : 1 - (-2 * k + 2) ** 2 / 2
+      camera = lookAt(slerp(recenter.from, recenter.to, ease))
+      if (k >= 1) {
+        recenter = undefined
+      }
+    } else if (!dragging && (Math.abs(velocity.x) > 1e-5 || Math.abs(velocity.y) > 1e-5)) {
+      // Glide after a flick.
+      camera = rotate(camera, velocity.x, velocity.y)
+      velocity = { x: velocity.x * 0.92, y: velocity.y * 0.92 }
+    }
+    draw(t)
+    layoutDom()
+    raf = requestAnimationFrame(frame)
+  }
+
+  // ---- Input: drag to turn the sphere, wheel / pinch to zoom ----
+
+  const pointers = new Map<number, { x: number, y: number }>()
+  let dragging = false
+  let moved = 0
+  let suppressClick = false
+
+  function turn (dx: number, dy: number) {
+    const s = pixelScale()
+    camera = rotate(camera, dx / s, dy / s)
+    recenter = undefined
+  }
+
+  function setZoom (value: number) {
+    zoom = Math.min(ZOOM_RANGE[1], Math.max(ZOOM_RANGE[0], value))
+  }
+
+  function onPointerDown (e: PointerEvent) {
+    pointers.set(e.pointerId, { x: e.clientX, y: e.clientY })
+    if (pointers.size === 1) {
+      moved = 0
+      velocity = { x: 0, y: 0 }
+    }
+  }
+
+  function onPointerMove (e: PointerEvent) {
+    const prev = pointers.get(e.pointerId)
+    if (!prev) {
+      return
+    }
+    const next = { x: e.clientX, y: e.clientY }
+    if (pointers.size === 2) {
+      const other = [...pointers.entries()].find(([id]) => id !== e.pointerId)![1]
+      const before = Math.hypot(prev.x - other.x, prev.y - other.y)
+      const after = Math.hypot(next.x - other.x, next.y - other.y)
+      if (before > 0) {
+        setZoom(zoom * after / before)
+      }
+      dragging = true
+    } else {
+      const dx = next.x - prev.x
+      const dy = next.y - prev.y
+      moved += Math.hypot(dx, dy)
+      if (!dragging && moved > 4) {
+        dragging = true
+        root.value?.setPointerCapture(e.pointerId)
+      }
+      if (dragging) {
+        turn(dx, dy)
+        const s = pixelScale()
+        velocity = { x: dx / s, y: dy / s }
+      }
+    }
+    pointers.set(e.pointerId, next)
+  }
+
+  function onPointerUp (e: PointerEvent) {
+    pointers.delete(e.pointerId)
+    if (pointers.size > 0) {
+      return
+    }
+    if (dragging) {
+      // The click that ends a drag must not follow a link.
+      suppressClick = true
+      setTimeout(() => (suppressClick = false))
+    }
+    if (reducedMotion) {
+      velocity = { x: 0, y: 0 }
+    }
+    dragging = false
+  }
+
+  function onClickCapture (e: MouseEvent) {
+    if (suppressClick) {
+      e.stopPropagation()
+      e.preventDefault()
+    }
+  }
+
+  function onWheel (e: WheelEvent) {
+    e.preventDefault()
+    setZoom(zoom * Math.exp(-e.deltaY * 0.0015))
+  }
+
+  const KEY_STEP = 0.08
+  function onKeydown (e: KeyboardEvent) {
+    const s = pixelScale()
+    const moves: Record<string, [number, number]> = {
+      ArrowLeft: [KEY_STEP, 0],
+      ArrowRight: [-KEY_STEP, 0],
+      ArrowUp: [0, KEY_STEP],
+      ArrowDown: [0, -KEY_STEP],
+    }
+    const move = moves[e.key]
+    if (move) {
+      e.preventDefault()
+      turn(move[0] * s, move[1] * s)
+    } else if (e.key === '+' || e.key === '=') {
+      setZoom(zoom * 1.2)
+    } else if (e.key === '-') {
+      setZoom(zoom / 1.2)
+    }
+  }
+
+  function goHome () {
+    velocity = { x: 0, y: 0 }
+    recenter = { from: [camera[6], camera[7], camera[8]], to: homeForward(), start: performance.now() }
+    zoom = 1
+  }
+
+  onMounted(() => {
+    resize()
+    window.addEventListener('resize', resize)
+    root.value?.addEventListener('wheel', onWheel, { passive: false })
+    // Re-measure labels once web fonts have loaded.
+    document.fonts?.ready.then(() => {
+      for (const el of [...labelEls, ...captionEls]) {
+        delete el.dataset.w
+      }
+    })
+    raf = requestAnimationFrame(frame)
+  })
+
+  onBeforeUnmount(() => {
+    cancelAnimationFrame(raf)
+    window.removeEventListener('resize', resize)
+    root.value?.removeEventListener('wheel', onWheel)
+  })
+
+  const dimmed = (group: string) => hovered.value !== undefined && hovered.value !== group
+</script>
+
+<template>
+  <div
+    ref="root"
+    aria-label="星圖"
+    class="sky-root"
+    :class="{ 'sky-light': !theme.global.current.value.dark }"
+    role="application"
+    tabindex="0"
+    @click.capture="onClickCapture"
+    @keydown="onKeydown"
+    @pointercancel="onPointerUp"
+    @pointerdown="onPointerDown"
+    @pointermove="onPointerMove"
+    @pointerup="onPointerUp"
+  >
+    <canvas
+      ref="canvas"
+      class="sky-canvas"
+    />
+
+    <div
+      aria-hidden="true"
+      class="meteors"
+    >
+      <span
+        v-for="i in 3"
+        :key="i"
+        class="meteor"
+      />
+    </div>
+
+    <component
+      :is="scene.avatar.data.link ? 'button' : 'div'"
+      ref="avatarEl"
+      :aria-label="scene.avatar.data.label"
+      class="sky-pos sky-avatar"
+      @click="scene.avatar.data.link && navigate(router, scene.avatar.data.link)"
+    >
+      <v-img
+        v-if="avatarSrc"
+        class="rounded-circle sky-enter"
+        cover
+        eager
+        :height="AVATAR_SIZE"
+        :src="avatarSrc"
+        :style="{ '--order': -1 }"
+        :width="AVATAR_SIZE"
+      />
+    </component>
+
+    <div
+      v-for="(label, i) in scene.labels"
+      :key="label.id"
+      :ref="el => { if (el) labelEls[i] = el as HTMLElement }"
+      class="sky-pos"
+      @mouseenter="hovered = label.group"
+      @mouseleave="hovered = undefined"
+    >
+      <div
+        class="sky-enter sky-fade"
+        :class="{ 'sky-dim': dimmed(label.group) }"
+        :style="{ '--order': label.order }"
+      >
+        <StarLabel :label="label as SkyLabel" />
+      </div>
+    </div>
+
+    <div
+      v-for="(figure, i) in captions"
+      :key="figure.id"
+      :ref="el => { if (el) captionEls[i] = el as HTMLElement }"
+      class="sky-pos sky-caption sky-fade"
+      :class="{ 'sky-dim': dimmed(figure.id), 'caption-lit': hovered === figure.id }"
+    >
+      <div
+        class="sky-enter"
+        :style="{ '--order': figure.order }"
+      >
+        {{ figure.name }}
+      </div>
+    </div>
+
+    <v-btn
+      aria-label="回到頭像"
+      class="sky-home"
+      icon="mdi-crosshairs-gps"
+      size="small"
+      variant="tonal"
+      @click="goHome"
+      @pointerdown.stop
+    />
+  </div>
+</template>
+
+<style scoped>
+.sky-root {
+  position: fixed;
+  inset: 0;
+  overflow: hidden;
+  background: radial-gradient(ellipse at 50% 40%, #121a3a 0%, #070b1c 55%, #020309 100%);
+  cursor: grab;
+  touch-action: none;
+  user-select: none;
+  outline: none;
+}
+
+.sky-root:active {
+  cursor: grabbing;
+}
+
+.sky-light {
+  background: radial-gradient(ellipse at 50% 40%, #eef5fc 0%, #d4e4f3 55%, #b9d0e8 100%);
+}
+
+.sky-canvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+
+.sky-pos {
+  position: absolute;
+  top: 0;
+  left: 0;
+  visibility: hidden;
+  will-change: transform;
+}
+
+.sky-avatar {
+  width: 96px;
+  height: 96px;
+  border-radius: 50%;
+  animation: halo 6s ease-in-out infinite;
+}
+
+@keyframes halo {
+  0%, 100% { box-shadow: 0 0 18px 2px rgba(var(--v-theme-on-background), 0.15); }
+  50% { box-shadow: 0 0 34px 8px rgba(var(--v-theme-on-background), 0.32); }
+}
+
+.sky-caption {
+  color: rgb(var(--v-theme-on-background));
+  opacity: 0.6;
+  font-size: 14px;
+  letter-spacing: 0.15em;
+  white-space: nowrap;
+  pointer-events: none;
+  transition: opacity 0.3s ease, letter-spacing 0.4s ease;
+}
+
+.caption-lit {
+  opacity: 1;
+  letter-spacing: 0.25em;
+}
+
+.sky-home {
+  position: absolute;
+  right: 16px;
+  bottom: 16px;
+}
+
+/* Entrance: each constellation after the previous one (--order). Fill backwards only, so
+   hover dimming (opacity) still applies afterwards. */
+.sky-enter {
+  animation: sky-enter 0.9s ease-out calc(0.25s + var(--order, 0) * 0.22s) backwards;
+}
+
+@keyframes sky-enter {
+  from {
+    opacity: 0;
+    transform: scale(0.6);
+    filter: blur(4px);
+  }
+}
+
+.sky-fade {
+  transition: opacity 0.3s ease;
+}
+
+.sky-dim {
+  opacity: 0.25;
+}
+
+/* Shooting stars. */
+.meteors {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+
+.meteor {
+  position: absolute;
+  width: 140px;
+  height: 1.5px;
+  border-radius: 1px;
+  background: linear-gradient(90deg, rgba(var(--v-theme-on-background), 0.9), transparent);
+  opacity: 0;
+  transform: rotate(-35deg);
+  animation: meteor 11s linear infinite;
+}
+
+.meteor:nth-child(1) {
+  top: 12%;
+  left: 78%;
+  animation-delay: 3s;
+}
+
+.meteor:nth-child(2) {
+  top: 30%;
+  left: 52%;
+  animation-delay: 8s;
+  animation-duration: 15s;
+}
+
+.meteor:nth-child(3) {
+  top: 6%;
+  left: 30%;
+  animation-delay: 13s;
+  animation-duration: 19s;
+}
+
+@keyframes meteor {
+  0% {
+    opacity: 0;
+    translate: 0 0;
+  }
+
+  2% {
+    opacity: 1;
+  }
+
+  8%, 100% {
+    opacity: 0;
+    translate: -320px 230px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .sky-enter,
+  .sky-avatar {
+    animation: none;
+  }
+
+  .meteor {
+    display: none;
+  }
+}
+</style>

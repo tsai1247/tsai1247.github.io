@@ -12,13 +12,9 @@ export {}
 declare module 'vue' {
   export interface GlobalComponents {
     AppFooter: typeof import('./components/AppFooter.vue')['default']
-    CaptionNode: typeof import('./components/CaptionNode.vue')['default']
-    FlowGraph: typeof import('./components/FlowGraph.vue')['default']
-    NodeHandles: typeof import('./components/NodeHandles.vue')['default']
     RouterLink: typeof import('vue-router')['RouterLink']
     RouterView: typeof import('vue-router')['RouterView']
-    SpecialEdge: typeof import('./components/SpecialEdge.vue')['default']
-    SpecialNode: typeof import('./components/SpecialNode.vue')['default']
-    StarNode: typeof import('./components/StarNode.vue')['default']
+    SkySphere: typeof import('./components/SkySphere.vue')['default']
+    StarLabel: typeof import('./components/StarLabel.vue')['default']
   }
 }

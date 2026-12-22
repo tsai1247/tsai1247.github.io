@@ -1,5 +1,3 @@
-import type { GraphNode, XYPosition } from '@vue-flow/core'
-
 /** One node of the profile tree. Ids are index paths: 'n', 'n-0', 'n-0-1', … */
 export interface TreeNode {
   label: string
@@ -20,6 +18,3 @@ export const PENDING_TEXT = '觀測研究中'
 
 /** A placeholder node for content that is still to come. */
 export const pending = (label = PENDING_TEXT): TreeNode => ({ label, pending: true })
-
-/** Computes node positions from measured node sizes. */
-export type LayoutFn = (nodes: GraphNode[]) => Record<string, XYPosition>

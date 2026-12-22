@@ -82,7 +82,7 @@ Copyright (c) 2016-present Vuetify, LLC
 
 ## 🌌 Constellation data
 
-`src/common/constellations.ts` is generated from [d3-celestial](https://github.com/ofrohn/d3-celestial) (BSD-3-Clause). To change which constellations are available, edit `PICK` in `scripts/build-constellations.py`, then run:
+`src/common/constellations.ts` and `src/common/starfield.ts` are generated from [d3-celestial](https://github.com/ofrohn/d3-celestial) (BSD-3-Clause). To change which constellations profile branches may use, edit `PICK` in `scripts/build-constellations.py`, then run:
 
 ```sh
 npm run gen:constellations
