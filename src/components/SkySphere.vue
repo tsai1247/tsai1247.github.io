@@ -5,7 +5,7 @@
   import { useTheme } from 'vuetify'
   import images from '@/common/images'
   import { simulatedNow, skyClock } from '@/common/clock'
-  import { equatorialToHorizon, horizonView, multiply, normalize, slerp, starColor, toCamera, toVec } from '@/common/sphere'
+  import { equatorialToHorizon, horizonView, multiply, normalize, rollView, slerp, starColor, toCamera, toVec } from '@/common/sphere'
   import { dialogPages } from '@/common/skyinfo'
   import { namedStars, starfield, starfieldNames } from '@/common/starfield'
 
@@ -52,9 +52,13 @@
   const highlight = computed(() => hovered.value ?? focused.value)
   // Phones: only topic names until a constellation is focused or the view is zoomed in.
   const compact = ref(false)
-  const DETAIL_ZOOM = 2
-  // Profile details (sub-labels, captions, faint names) wait until the view is zoomed in.
-  const zoomedIn = () => zoom >= (compact.value ? DETAIL_ZOOM : 1.6)
+  // Details (sub-labels, captions, faint names) wait until the view is zoomed in, and until
+  // stars are far enough apart on screen to hold them: smaller screens must zoom in further.
+  const DETAIL_ZOOM = 1.6
+  // Pixels per radian at the centre, about 17 px per degree: labels are nearly the same size
+  // on every screen, so they need the same spacing between stars.
+  const DETAIL_DENSITY = 950
+  const zoomedIn = () => zoom >= DETAIL_ZOOM && pixelScale() >= DETAIL_DENSITY
 
   const avatarSrc = computed(() => props.scene.avatar.data.background
     ? images.assetsImages[props.scene.avatar.data.background]
@@ -131,11 +135,14 @@
   let toHorizon: Mat3 = equatorialToHorizon(simulatedNow(), skyClock.observer.lat, skyClock.observer.lon)
   let viewAz = 0
   let viewAlt = 30 * RAD
-  let camera: Mat3 = multiply(horizonView(viewAz, viewAlt), toHorizon)
+  // Rotation about the view axis (two-finger twist), radians, clockwise on screen.
+  let viewRoll = 0
+  const viewMatrix = () => multiply(rollView(viewRoll), horizonView(viewAz, viewAlt))
+  let camera: Mat3 = multiply(viewMatrix(), toHorizon)
 
   function updateCamera () {
     toHorizon = equatorialToHorizon(simulatedNow(), skyClock.observer.lat, skyClock.observer.lon)
-    camera = multiply(horizonView(viewAz, viewAlt), toHorizon)
+    camera = multiply(viewMatrix(), toHorizon)
   }
 
   /** Altitude (radians) of an equatorial vector right now. */
@@ -167,7 +174,7 @@
       y += Math.sin(azimuthOf(v))
       alt += altitudeOf(v)
     }
-    return { az: Math.atan2(y, x), alt: Math.min(50 * RAD, Math.max(18 * RAD, alt / targets.length)) }
+    return { az: Math.atan2(y, x), alt: Math.min(50 * RAD, Math.max(18 * RAD, alt / targets.length)), roll: 0 }
   }
 
   let zoom = startZoom()
@@ -175,7 +182,7 @@
   let height = 0
   let baseScale = 1
   let velocity = { x: 0, y: 0 }
-  interface ViewTarget { az: number, alt: number, zoom: number }
+  interface ViewTarget { az: number, alt: number, zoom: number, roll: number }
   let recenter: { from: ViewTarget, to: ViewTarget, start: number } | undefined
   let startTime = 0
   let raf = 0
@@ -293,7 +300,7 @@
         }
       } else {
         const c = project(figure.centre)
-        const roomy = !compact.value || zoom >= DETAIL_ZOOM
+        const roomy = !compact.value || zoomedIn()
         ctx.textAlign = 'center'
         if (skyInfo.value && c && c[2] > 0.1) {
           // Constellation view: every name, with the Latin name when there is room.
@@ -386,7 +393,7 @@
   }
 
   function drawGround (ctx: CanvasRenderingContext2D, dark: boolean, ink: string) {
-    const view = horizonView(viewAz, viewAlt)
+    const view = viewMatrix()
     const azSteps = Math.round(2 * Math.PI / AZ_STEP)
     const altSteps = Math.round(Math.PI / 2 / ALT_STEP)
     const grid: ([number, number] | undefined)[][] = []
@@ -459,7 +466,7 @@
 
   /** Names of the brightest stars, beside each star. */
   function drawStarNames (ctx: CanvasRenderingContext2D, ink: string, alpha: number) {
-    const roomy = !compact.value || zoom >= DETAIL_ZOOM
+    const roomy = !compact.value || zoomedIn()
     ctx.textAlign = 'left'
     ctx.textBaseline = 'middle'
     for (const star of named) {
@@ -652,9 +659,10 @@
     if (recenter) {
       const k = clamp01((now - recenter.start) / 700)
       const ease = k < 0.5 ? 2 * k * k : 1 - (-2 * k + 2) ** 2 / 2
-      // Shortest way round in azimuth.
-      const dAz = Math.atan2(Math.sin(recenter.to.az - recenter.from.az), Math.cos(recenter.to.az - recenter.from.az))
-      viewAz = recenter.from.az + dAz * ease
+      // Shortest way round in azimuth and roll.
+      const shortest = (from: number, to: number) => from + Math.atan2(Math.sin(to - from), Math.cos(to - from)) * ease
+      viewAz = shortest(recenter.from.az, recenter.to.az)
+      viewRoll = shortest(recenter.from.roll, recenter.to.roll)
       viewAlt = recenter.from.alt + (recenter.to.alt - recenter.from.alt) * ease
       zoom = recenter.from.zoom + (recenter.to.zoom - recenter.from.zoom) * ease
       if (k >= 1) {
@@ -679,7 +687,12 @@
   let suppressClick = false
 
   /** Sky follows the pointer: right turns the view left (west to east), down tilts it up. */
-  function turnRad (dx: number, dy: number) {
+  function turnRad (screenDx: number, screenDy: number) {
+    // Undo the roll: screen motion back into the upright view's left/right and up/down.
+    const c = Math.cos(viewRoll)
+    const s = Math.sin(viewRoll)
+    const dx = screenDx * c + screenDy * s
+    const dy = -screenDx * s + screenDy * c
     // Past the zenith the view is upside down, so horizontal drags reverse.
     viewAz -= dx * Math.sign(Math.cos(viewAlt) || 1)
     viewAlt += dy
@@ -718,6 +731,10 @@
       if (before > 0) {
         setZoom(zoom * after / before)
       }
+      // Two-finger twist turns the sky about the screen centre.
+      const twist = Math.atan2(next.y - other.y, next.x - other.x) - Math.atan2(prev.y - other.y, prev.x - other.x)
+      viewRoll += Math.atan2(Math.sin(twist), Math.cos(twist))
+      recenter = undefined
       dragging = true
     } else {
       const dx = next.x - prev.x
@@ -771,6 +788,29 @@
     }
   }
 
+  // Safari (macOS trackpad) reports pinch and twist as gesture events, with cumulative scale
+  // and rotation (degrees, clockwise). Touch screens are handled by pointer events instead.
+  interface SafariGesture extends UIEvent { scale: number, rotation: number }
+  let gestureStart: { zoom: number, roll: number } | undefined
+  function onGestureStart (e: Event) {
+    e.preventDefault()
+    gestureStart = { zoom, roll: viewRoll }
+  }
+  function onGestureChange (e: Event) {
+    e.preventDefault()
+    if (!gestureStart || pointers.size >= 2) {
+      return
+    }
+    const g = e as SafariGesture
+    setZoom(gestureStart.zoom * g.scale)
+    viewRoll = gestureStart.roll + g.rotation * RAD
+    recenter = undefined
+  }
+  function onGestureEnd (e: Event) {
+    e.preventDefault()
+    gestureStart = undefined
+  }
+
   function onWheel (e: WheelEvent) {
     e.preventDefault()
     setZoom(zoom * Math.exp(-e.deltaY * 0.0015))
@@ -798,7 +838,7 @@
 
   function flyTo (to: ViewTarget) {
     velocity = { x: 0, y: 0 }
-    recenter = { from: { az: viewAz, alt: viewAlt, zoom }, to, start: performance.now() }
+    recenter = { from: { az: viewAz, alt: viewAlt, zoom, roll: viewRoll }, to, start: performance.now() }
   }
 
   function goHome () {
@@ -824,6 +864,7 @@
       az: azimuthOf(c),
       alt: altitudeOf(c),
       zoom: Math.min(ZOOM_RANGE[1], Math.max(compact.value ? 2.4 : 1, target)),
+      roll: viewRoll,
     })
   }
 
@@ -899,6 +940,9 @@
     resize()
     window.addEventListener('resize', resize)
     root.value?.addEventListener('wheel', onWheel, { passive: false })
+    root.value?.addEventListener('gesturestart', onGestureStart)
+    root.value?.addEventListener('gesturechange', onGestureChange)
+    root.value?.addEventListener('gestureend', onGestureEnd)
     // Re-measure labels once web fonts have loaded.
     document.fonts?.ready.then(() => {
       for (const el of [...labelEls, ...captionEls]) {
@@ -915,6 +959,9 @@
     clearInterval(readoutTimer)
     window.removeEventListener('resize', resize)
     root.value?.removeEventListener('wheel', onWheel)
+    root.value?.removeEventListener('gesturestart', onGestureStart)
+    root.value?.removeEventListener('gesturechange', onGestureChange)
+    root.value?.removeEventListener('gestureend', onGestureEnd)
   })
 
   const dimmed = (group: string) => highlight.value !== undefined && highlight.value !== group

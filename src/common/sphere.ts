@@ -192,3 +192,10 @@ export function toRaDec (v: Vec3): { ra: number, dec: number } {
     dec: Math.asin(Math.max(-1, Math.min(1, v[2]))) / RAD,
   }
 }
+
+/** Turns the camera frame about the view axis: content rotates clockwise on screen by `roll`. */
+export function rollView (roll: number): Mat3 {
+  const c = Math.cos(roll)
+  const s = Math.sin(roll)
+  return [c, s, 0, -s, c, 0, 0, 0, 1]
+}
