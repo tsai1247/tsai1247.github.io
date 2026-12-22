@@ -566,6 +566,7 @@
   }
 
   function layoutDom () {
+    layoutPointers()
     if (!personal.value) {
       for (const el of [avatarEl.value, ...labelEls, ...captionEls]) {
         place(el, undefined)
@@ -649,6 +650,60 @@
         place(el, box, altitudeOf(full.centre) < 0)
       }
     }
+  }
+
+  // ---- Edge pointers: profile topics out of view get an arrow at the screen edge ----
+
+  const topics = computed(() => props.scene.labels.filter(label => label.kind === 'topic'))
+  const pointerEls: HTMLElement[] = []
+  const POINTER_SIZE = 36
+  // Clear of the corner controls: theme / mode switch at the top, readout / home at the bottom.
+  const POINTER_INSET = { x: 18, top: 76, bottom: 76 }
+
+  function layoutPointers () {
+    for (const [i, topic] of topics.value.entries()) {
+      const el = pointerEls[i]
+      if (!el) {
+        continue
+      }
+      const v = toVec(topic.ra, topic.dec)
+      const p = project(v)
+      const onScreen = p && p[0] >= 0 && p[0] <= width && p[1] >= 0 && p[1] <= height
+      if (!personal.value || onScreen) {
+        el.style.visibility = 'hidden'
+        continue
+      }
+      // Direction from the screen centre, also for points behind the viewer.
+      const c = toCamera(camera, v)
+      let dx = c[0]
+      let dy = -c[1]
+      if (Math.hypot(dx, dy) < 1e-6) {
+        dy = 1
+      }
+      const half = POINTER_SIZE / 2
+      const left = POINTER_INSET.x + half
+      const right = width - POINTER_INSET.x - half
+      const top = POINTER_INSET.top + half
+      const bottom = height - POINTER_INSET.bottom - half
+      const cx = width / 2
+      const cy = height / 2
+      // Walk from the centre along the direction to the inset rectangle.
+      const tx = dx > 0 ? (right - cx) / dx : (dx < 0 ? (left - cx) / dx : Infinity)
+      const ty = dy > 0 ? (bottom - cy) / dy : (dy < 0 ? (top - cy) / dy : Infinity)
+      const k = Math.min(tx, ty)
+      el.style.transform = `translate(${cx + dx * k - half}px, ${cy + dy * k - half}px)`
+      el.style.visibility = 'visible'
+      const arrow = el.firstElementChild as HTMLElement | null
+      if (arrow) {
+        arrow.style.transform = `rotate(${Math.atan2(dy, dx)}rad)`
+      }
+    }
+  }
+
+  /** Turn to a topic without zooming. */
+  function lookAtTopic (topic: SkyLabel) {
+    const v = toVec(topic.ra, topic.dec)
+    flyTo({ az: azimuthOf(v), alt: altitudeOf(v), zoom, roll: viewRoll })
   }
 
   // ---- Animation loop ----
@@ -1085,6 +1140,25 @@
       </div>
     </div>
 
+    <button
+      v-for="(topic, i) in topics"
+      :key="topic.id"
+      :ref="el => { if (el) pointerEls[i] = el as HTMLElement }"
+      :aria-label="topic.data.label"
+      class="sky-pointer"
+      :title="topic.data.label"
+      type="button"
+      @click="lookAtTopic(topic as SkyLabel)"
+      @pointerdown.stop
+    >
+      <span class="sky-pointer-arrow" />
+      <v-icon
+        color="primary"
+        :icon="topic.data.icon"
+        size="16"
+      />
+    </button>
+
     <div class="sky-readout">
       {{ readout }}
     </div>
@@ -1195,6 +1269,49 @@
   font-variant-numeric: tabular-nums;
   letter-spacing: 0.05em;
   pointer-events: none;
+}
+
+.sky-pointer {
+  position: absolute;
+  top: 0;
+  left: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 36px;
+  height: 36px;
+  border: 0;
+  border-radius: 50%;
+  background: rgba(var(--v-theme-surface), 0.7);
+  backdrop-filter: blur(4px);
+  color: rgb(var(--v-theme-on-surface));
+  visibility: hidden;
+  cursor: pointer;
+  will-change: transform;
+}
+
+.sky-pointer:hover,
+.sky-pointer:focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 2px rgba(190, 246, 59, 0.7);
+}
+
+/* A small triangle just outside the circle, turned toward the topic. */
+.sky-pointer-arrow {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+
+.sky-pointer-arrow::after {
+  content: '';
+  position: absolute;
+  top: 50%;
+  right: -9px;
+  margin-top: -6px;
+  border-top: 6px solid transparent;
+  border-bottom: 6px solid transparent;
+  border-left: 8px solid rgba(var(--v-theme-on-surface), 0.85);
 }
 
 .sky-home {
